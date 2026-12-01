@@ -197,9 +197,7 @@ def test_latest_cron_num_is_zero_for_an_empty_queue():
 def test_newest_task_after_returns_the_highest_newer_task():
     queues = [entry(5), entry(8, "process"), entry(7, "new")]
 
-    assert newest_task_after(queues, 5) == ImportQueueItem(
-        cron_num=8, status="process"
-    )
+    assert newest_task_after(queues, 5) == ImportQueueItem(cron_num=8, status="process")
 
 
 def test_newest_task_after_ignores_tasks_at_or_below_the_baseline():
