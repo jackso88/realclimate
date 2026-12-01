@@ -4,6 +4,7 @@ import logging
 from io import BytesIO
 from pathlib import Path
 from time import monotonic, sleep, time
+from typing import Any
 
 import requests
 
@@ -14,8 +15,11 @@ from app.uploader.utils import (
     admin_url,
     ensure_import_succeeded,
     extract_uploaded_file_id,
+    is_import_done,
     latest_cron_num,
     newest_task_after,
+    queue_list_params,
+    queue_list_url,
     random_query_value,
 )
 
@@ -92,6 +96,43 @@ def upload_processed_content(
     return UploadedFile(file_id=file_id, filename=path.name)
 
 
+def fetch_queue(
+    session: requests.Session,
+    settings: Settings,
+    timeout: float = 30,
+) -> list[Any]:
+    """Read the shop's product task queue from the CMS.
+
+    Args:
+        session: Authenticated CMS session.
+        settings: CMS endpoint, version, access, and shop settings.
+        timeout: Maximum number of seconds to wait for the HTTP request.
+
+    Returns:
+        The queue entries as listed by the CMS.
+
+    Raises:
+        requests.RequestException: If the CMS request fails.
+        ImportQueueError: If the response is not the expected JSON document.
+    """
+    response = session.get(
+        queue_list_url(settings),
+        params=queue_list_params(settings),
+        headers={"Accept": "application/json"},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    try:
+        queues = response.json()["items"]["queues"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ImportQueueError(
+            "The CMS queue response does not contain items.queues"
+        ) from error
+    if not isinstance(queues, list):
+        raise ImportQueueError("The CMS queue response has no list of queues")
+    return queues
+
+
 def get_latest_import_cron_num(
     session: requests.Session,
     settings: Settings,
@@ -100,41 +141,18 @@ def get_latest_import_cron_num(
     """Read the highest import queue number before submitting a new task.
 
     Args:
-        session: Authenticated CMS session used to fetch the shop view.
+        session: Authenticated CMS session used to fetch the task queue.
         settings: CMS endpoint, version, access, and shop settings.
         timeout: Maximum number of seconds to wait for the HTTP request.
 
     Returns:
-        The largest numeric cron number in the current queue, or zero if empty.
+        The largest import task number in the current queue, or zero if none.
 
     Raises:
         requests.RequestException: If the CMS request fails.
+        ImportQueueError: If the queue response has an unexpected format.
     """
-    response = session.get(
-        admin_url(settings, "shop2/"),
-        params=_shop_view_params(settings),
-        timeout=timeout,
-    )
-    response.raise_for_status()
-    return latest_cron_num(response.text)
-
-
-def _shop_view_params(settings: Settings) -> list[tuple[str, str]]:
-    """Build query parameters for the CMS shop queue view.
-
-    Args:
-        settings: CMS version, access, and shop identifiers.
-
-    Returns:
-        Ordered query parameter pairs with a random cache-busting value.
-    """
-    return [
-        ("act", "view"),
-        ("object_id", str(settings.shop_id)),
-        ("ver_id", str(settings.ver_id)),
-        ("access", access_value(settings)),
-        ("rnd", random_query_value()),
-    ]
+    return latest_cron_num(fetch_queue(session, settings, timeout))
 
 
 def start_product_import(
@@ -209,36 +227,31 @@ def wait_for_import_completion(
     Args:
         session: Authenticated CMS session used to poll the queue.
         settings: CMS endpoint, version, access, and shop settings.
-        baseline_cron_num: Highest queue number recorded before submission;
+        baseline_cron_num: Highest import number recorded before submission;
             older tasks are ignored.
         timeout: Maximum number of seconds to wait for each HTTP request.
         wait_timeout: Maximum total time to wait for task completion.
         poll_interval: Delay between queue checks, in seconds.
 
     Returns:
-        The newly created queue item whose status is ``Готово``.
+        The newly created queue item whose status is ``done``.
 
     Raises:
-        ImportQueueError: If the task fails or does not complete before the
-            total wait timeout.
+        ImportQueueError: If the task fails, the queue response is malformed,
+            or the task does not complete before the total wait timeout.
         requests.RequestException: If a CMS queue request fails.
     """
     deadline = monotonic() + wait_timeout
     last_task: ImportQueueItem | None = None
 
     while True:
-        response = session.get(
-            admin_url(settings, "shop2/"),
-            params=_shop_view_params(settings),
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        task = newest_task_after(response.text, baseline_cron_num)
+        queues = fetch_queue(session, settings, timeout)
+        task = newest_task_after(queues, baseline_cron_num)
 
         if task is not None:
             last_task = task
             ensure_import_succeeded(task)
-            if task.status.casefold() == "готово":
+            if is_import_done(task):
                 logger.info("Import task #%s completed", task.cron_num)
                 return task
 
@@ -246,7 +259,7 @@ def wait_for_import_completion(
             status = last_task.status if last_task else "not present in the queue"
             number = last_task.cron_num if last_task else "unknown"
             raise ImportQueueError(
-                f"Import task #{number} did not reach 'Готово' within "
+                f"Import task #{number} did not reach 'done' within "
                 f"{wait_timeout:g} seconds; last status: {status}"
             )
 

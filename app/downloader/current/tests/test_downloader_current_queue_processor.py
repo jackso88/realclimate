@@ -51,8 +51,9 @@ def export_item(queue_id, filename=None, status="done", error="0"):
 
 def queue_response(*items):
     """Return a mocked HTTP response carrying a queue document."""
+    queues = {"queues": list(items), "count_non_ready": 0}
     response = Mock()
-    response.json.return_value = {"items": {"queues": list(items), "count_non_ready": 0}}
+    response.json.return_value = {"items": queues}
     response.raise_for_status.return_value = None
     return response
 

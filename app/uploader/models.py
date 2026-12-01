@@ -54,17 +54,19 @@ class UploadedFile(BaseModel):
 
 
 class ImportQueueItem(BaseModel):
-    """Validated task number and current status from the CMS import queue.
+    """Validated task number and current state from the CMS import queue.
 
     Args:
         cron_num: Positive CMS queue task number.
-        status: Human-readable queue status.
+        status: Queue status code reported by the CMS, for example ``done``.
+        error: CMS error code of the task; ``0`` means the task has no error.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     cron_num: int = Field(gt=0)
     status: str
+    error: int = Field(default=0, ge=0)
 
 
 class UploaderEnvironment(BaseModel):
