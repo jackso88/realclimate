@@ -6,7 +6,8 @@ import logging
 from pathlib import Path
 import secrets
 from time import monotonic, sleep
-from urllib.parse import unquote, urljoin, urlparse
+from typing import Any
+from urllib.parse import unquote, urljoin, urlparse, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 import requests
@@ -17,10 +18,14 @@ from app.downloader.current.exceptions import (
     AdminFileNotFoundError,
     ExportArchiveError,
     ExportNotReadyError,
+    QueueResponseError,
 )
 from app.downloader.current.models import DownloadedCsv
 
 logger = logging.getLogger(__name__)
+
+EXPORT_QUEUE_CODE = "export_shop2_products"
+QUEUE_DONE_STATUS = "done"
 
 EXTRA_FIELDS = (
     "vendor",
@@ -62,6 +67,52 @@ def _admin_url(settings: Settings, path: str) -> str:
     return urljoin(f"{settings.cms_url.rstrip('/')}/", path.lstrip("/"))
 
 
+def _site_origin(settings: Settings) -> str:
+    """Return the scheme and host of the CMS with a trailing slash.
+
+    Args:
+        settings: CMS settings containing the base API URL.
+
+    Returns:
+        For example ``https://shop.example/``; used to resolve relative links.
+    """
+    parts = urlsplit(settings.cms_url)
+    return f"{parts.scheme}://{parts.netloc}/"
+
+
+def _queue_list_url(settings: Settings) -> str:
+    """Build the URL of the CMS v2 task queue endpoint.
+
+    The queue lives under the v2 API even though the rest of the configured CMS
+    URL points at v1, so it is derived from the site origin.
+
+    Args:
+        settings: CMS settings containing the base API URL.
+
+    Returns:
+        Absolute URL of the ``cron-queue/list`` endpoint.
+    """
+    return urljoin(_site_origin(settings), "-/cms/v2/cron-queue/list")
+
+
+def _queue_list_params(settings: Settings) -> list[tuple[str, str]]:
+    """Build the query string that selects the shop's product task queue.
+
+    Args:
+        settings: Shop, version, and access values for the CMS request.
+
+    Returns:
+        Ordered query parameter pairs.
+    """
+    return [
+        ("ver_id", str(settings.ver_id)),
+        ("access", _access_value(settings)),
+        ("module", "shop2"),
+        ("mode", "products"),
+        ("object_id", str(settings.shop_id)),
+    ]
+
+
 def _access_value(settings: Settings) -> str:
     """Normalize the access value, decoding URL-escaped input once.
 
@@ -74,40 +125,95 @@ def _access_value(settings: Settings) -> str:
     return unquote(settings.access)
 
 
-def find_latest_export_archive(html: str, settings: Settings) -> tuple[int, str]:
-    """Find the highest-numbered queue row with a ZIP link.
+def fetch_queue(
+    session: requests.Session,
+    settings: Settings,
+    timeout: float = 30,
+) -> list[dict[str, Any]]:
+    """Read the shop's product task queue from the CMS.
 
     Args:
-        html: HTML returned by the shop page.
-        settings: Settings used to resolve relative archive URLs.
+        session: Authenticated CMS session.
+        settings: CMS URL, shop ID, version ID, and access settings.
+        timeout: Maximum number of seconds to wait for the HTTP request.
 
     Returns:
-        Numeric cron number and absolute archive URL.
+        The queue entries, newest first as the CMS lists them.
 
     Raises:
-        ExportNotReadyError: If no row has both a numeric cron number and a
-            ZIP link.
+        requests.RequestException: If the CMS request fails.
+        QueueResponseError: If the response is not the expected JSON document.
     """
-    soup = BeautifulSoup(html, "html.parser")
+    response = session.get(
+        _queue_list_url(settings),
+        params=_queue_list_params(settings),
+        headers={"Accept": "application/json"},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    try:
+        queues = response.json()["items"]["queues"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise QueueResponseError(
+            "The CMS queue response does not contain items.queues"
+        ) from error
+    if not isinstance(queues, list):
+        raise QueueResponseError("The CMS queue response has no list of queues")
+    return [item for item in queues if isinstance(item, dict)]
+
+
+def _queue_id(item: dict[str, Any]) -> int | None:
+    """Return a queue entry's numeric ID, or ``None`` when it has no valid one."""
+    try:
+        queue_id = int(item["queue_id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return queue_id if queue_id > 0 else None
+
+
+def _archive_link(item: dict[str, Any]) -> str | None:
+    """Return the file link of a queue entry, tolerating empty ``data``.
+
+    The CMS encodes an empty ``data`` as ``[]`` instead of ``{}``, so every
+    level is checked before it is read.
+    """
+    data = item.get("data")
+    file_info = data.get("file") if isinstance(data, dict) else None
+    link = file_info.get("link") if isinstance(file_info, dict) else None
+    return link if isinstance(link, str) else None
+
+
+def find_latest_export_archive(
+    queues: list[dict[str, Any]], settings: Settings
+) -> tuple[int, str]:
+    """Find the newest finished product export that has a ZIP link.
+
+    Args:
+        queues: Queue entries returned by :func:`fetch_queue`.
+        settings: Settings used to resolve a relative archive link.
+
+    Returns:
+        Queue number and absolute archive URL of the newest finished export.
+
+    Raises:
+        ExportNotReadyError: If no product export is finished without an error
+            and carries a ZIP link.
+    """
     candidates: list[tuple[int, str]] = []
-    shop_url = _admin_url(settings, "shop2/")
+    origin = _site_origin(settings)
 
-    for row in soup.select(".cron-list-item"):
-        cron_element = row.select_one(".cron-num")
-        archive_link = row.select_one(".cron-link a[href]")
-        if cron_element is None or archive_link is None:
+    for item in queues:
+        queue_id = _queue_id(item)
+        if queue_id is None or item.get("code") != EXPORT_QUEUE_CODE:
             continue
-
-        cron_text = cron_element.get_text(strip=True).removeprefix("#")
-        try:
-            cron_num = int(cron_text)
-        except ValueError:
+        if item.get("status") != QUEUE_DONE_STATUS:
             continue
-
-        href = archive_link.get("href", "")
-        if not urlparse(href).path.lower().endswith(".zip"):
+        if str(item.get("error") or "0") != "0":
             continue
-        candidates.append((cron_num, urljoin(shop_url, href)))
+        link = _archive_link(item)
+        if link is None or not urlparse(link).path.lower().endswith(".zip"):
+            continue
+        candidates.append((queue_id, urljoin(origin, link)))
 
     if not candidates:
         raise ExportNotReadyError("No completed ZIP export was found in the queue")
@@ -115,25 +221,17 @@ def find_latest_export_archive(html: str, settings: Settings) -> tuple[int, str]
     return max(candidates, key=lambda candidate: candidate[0])
 
 
-def find_latest_queue_cron_num(html: str) -> int:
-    """Find the highest numeric cron number, including jobs still running.
+def find_latest_queue_cron_num(queues: list[dict[str, Any]]) -> int:
+    """Find the highest queue number, including jobs still running.
 
     Args:
-        html: HTML returned by the shop queue page.
+        queues: Queue entries returned by :func:`fetch_queue`.
 
     Returns:
-        Highest cron number in the queue, or zero when no numeric queue
-        entries are present.
+        Highest queue number of any entry, or zero when the queue is empty.
     """
-    soup = BeautifulSoup(html, "html.parser")
-    cron_numbers: list[int] = []
-    for cron_element in soup.select(".cron-list-item .cron-num"):
-        cron_text = cron_element.get_text(strip=True).removeprefix("#")
-        try:
-            cron_numbers.append(int(cron_text))
-        except ValueError:
-            continue
-    return max(cron_numbers, default=0)
+    numbers = [number for item in queues if (number := _queue_id(item)) is not None]
+    return max(numbers, default=0)
 
 
 def get_latest_export_cron_num(
@@ -148,7 +246,7 @@ def get_latest_export_cron_num(
     the newly queued job.
 
     Args:
-        session: Authenticated CMS session used to fetch the shop view.
+        session: Authenticated CMS session used to fetch the queue.
         settings: CMS URL, shop ID, version ID, and access settings.
         timeout: Maximum number of seconds to wait for the HTTP request.
 
@@ -157,32 +255,9 @@ def get_latest_export_cron_num(
 
     Raises:
         requests.RequestException: If the CMS request fails.
+        QueueResponseError: If the queue response has an unexpected format.
     """
-    response = session.get(
-        _admin_url(settings, "shop2/"),
-        params=_shop_view_params(settings),
-        timeout=timeout,
-    )
-    response.raise_for_status()
-    return find_latest_queue_cron_num(response.text)
-
-
-def _shop_view_params(settings: Settings) -> list[tuple[str, str]]:
-    """Build the query string used to retrieve the CMS shop queue.
-
-    Args:
-        settings: Shop, version, and access values for the CMS request.
-
-    Returns:
-        Ordered query parameter pairs, including a random cache buster.
-    """
-    return [
-        ("act", "view"),
-        ("object_id", str(settings.shop_id)),
-        ("ver_id", str(settings.ver_id)),
-        ("access", _access_value(settings)),
-        ("rnd", str(secrets.randbelow(9000) + 1000)),
-    ]
+    return find_latest_queue_cron_num(fetch_queue(session, settings, timeout))
 
 
 def start_product_export(
@@ -268,20 +343,16 @@ def download_latest_export_content(
 
     Raises:
         requests.RequestException: If a CMS request fails.
+        QueueResponseError: If the queue response has an unexpected format.
         ExportNotReadyError: If no newer completed export appears in time.
         ExportArchiveError: If the ZIP is invalid or does not contain exactly
             one CSV file.
     """
     deadline = monotonic() + wait_timeout
     while True:
-        response = session.get(
-            _admin_url(settings, "shop2/"),
-            params=_shop_view_params(settings),
-            timeout=timeout,
-        )
-        response.raise_for_status()
+        queues = fetch_queue(session, settings, timeout)
         try:
-            cron_num, archive_url = find_latest_export_archive(response.text, settings)
+            cron_num, archive_url = find_latest_export_archive(queues, settings)
         except ExportNotReadyError:
             cron_num, archive_url = 0, ""
 

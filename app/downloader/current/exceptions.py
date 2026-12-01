@@ -19,3 +19,7 @@ class ExportArchiveError(RuntimeError):
 
 class AdminFileNotFoundError(LookupError):
     """Raised when the admin file manager has no matching archive filename."""
+
+
+class QueueResponseError(RuntimeError):
+    """Raised when the CMS queue endpoint answers in an unexpected format."""
