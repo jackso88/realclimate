@@ -1,14 +1,19 @@
-"""URL, upload response, and queue HTML helpers for the uploader."""
+"""URL, upload response, and import-queue helpers for the uploader."""
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 import secrets
-from urllib.parse import unquote, urljoin
+from typing import Any
+from urllib.parse import unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
 from app.uploader.exceptions import ImportQueueError, UploadResponseError
 from app.uploader.models import ImportQueueItem, Settings
+
+IMPORT_QUEUE_CODE = "shop2_product_import"
+QUEUE_DONE_STATUS = "done"
 
 
 def admin_url(settings: Settings, path: str) -> str:
@@ -43,6 +48,41 @@ def random_query_value() -> str:
         A decimal string from ``1000`` through ``9999``.
     """
     return str(secrets.randbelow(9000) + 1000)
+
+
+def queue_list_url(settings: Settings) -> str:
+    """Build the URL of the CMS v2 task queue endpoint.
+
+    The queue lives under the v2 API even though the rest of the configured CMS
+    URL points at v1, so it is derived from the site origin.
+
+    Args:
+        settings: Uploader settings containing the CMS base URL.
+
+    Returns:
+        Absolute URL of the ``cron-queue/list`` endpoint.
+    """
+    parts = urlsplit(settings.cms_url)
+    origin = f"{parts.scheme}://{parts.netloc}/"
+    return urljoin(origin, "-/cms/v2/cron-queue/list")
+
+
+def queue_list_params(settings: Settings) -> list[tuple[str, str]]:
+    """Build the query string that selects the shop's product task queue.
+
+    Args:
+        settings: CMS version, access, and shop identifiers.
+
+    Returns:
+        Ordered query parameter pairs.
+    """
+    return [
+        ("ver_id", str(settings.ver_id)),
+        ("access", access_value(settings)),
+        ("module", "shop2"),
+        ("mode", "products"),
+        ("object_id", str(settings.shop_id)),
+    ]
 
 
 def extract_uploaded_file_id(html: str, filename: str) -> str:
@@ -81,81 +121,102 @@ def extract_uploaded_file_id(html: str, filename: str) -> str:
     )
 
 
-def parse_import_queue(html: str) -> list[ImportQueueItem]:
-    """Parse numbered import tasks and status labels from shop view HTML.
+def parse_import_queue(queues: Iterable[Any]) -> list[ImportQueueItem]:
+    """Pick the product import tasks out of the CMS queue entries.
 
     Args:
-        html: HTML document returned by the CMS shop view endpoint.
+        queues: Entries of ``items.queues`` from the CMS queue endpoint.
 
     Returns:
-        Queue items for rows containing both a numeric task number and a status.
-        Rows with missing fields or malformed task numbers are skipped.
+        Import tasks with their number, status code and error code. Entries of
+        other kinds (for example exports) and entries without a valid number
+        or error code are skipped.
     """
-    soup = BeautifulSoup(html, "html.parser")
     tasks: list[ImportQueueItem] = []
-
-    for row in soup.select(".cron-list-item"):
-        number_element = row.select_one(".cron-num")
-        status_element = row.select_one(".cron-status")
-        if number_element is None or status_element is None:
+    for entry in queues:
+        if not isinstance(entry, dict) or entry.get("code") != IMPORT_QUEUE_CODE:
             continue
-
-        number_text = number_element.get_text(strip=True).removeprefix("#")
         try:
-            cron_num = int(number_text)
-        except ValueError:
+            cron_num = int(entry["queue_id"])
+            error = int(entry.get("error") or 0)
+        except (KeyError, TypeError, ValueError):
             continue
-
-        status = " ".join(status_element.stripped_strings)
-        tasks.append(ImportQueueItem(cron_num=cron_num, status=status))
-
+        if cron_num <= 0 or error < 0:
+            continue
+        tasks.append(
+            ImportQueueItem(
+                cron_num=cron_num,
+                status=str(entry.get("status") or ""),
+                error=error,
+            )
+        )
     return tasks
 
 
-def latest_cron_num(html: str) -> int:
-    """Return the highest numeric task number present in the queue HTML.
+def latest_cron_num(queues: Iterable[Any]) -> int:
+    """Return the highest import task number present in the queue.
 
     Args:
-        html: HTML document returned by the CMS shop view endpoint.
+        queues: Entries of ``items.queues`` from the CMS queue endpoint.
 
     Returns:
-        The largest parsed task number, or ``0`` when no valid tasks exist.
+        The largest import task number, or ``0`` when there are none.
     """
-    tasks = parse_import_queue(html)
+    tasks = parse_import_queue(queues)
     return max((task.cron_num for task in tasks), default=0)
 
 
-def newest_task_after(html: str, baseline_cron_num: int) -> ImportQueueItem | None:
-    """Find the highest-numbered task newer than a previously observed task.
+def newest_task_after(
+    queues: Iterable[Any], baseline_cron_num: int
+) -> ImportQueueItem | None:
+    """Find the highest-numbered import task newer than a previous one.
 
     Args:
-        html: HTML document returned by the CMS shop view endpoint.
+        queues: Entries of ``items.queues`` from the CMS queue endpoint.
         baseline_cron_num: Task number observed before the new import was queued.
 
     Returns:
-        The queue item with the greatest number above the baseline, or ``None``
-        if the HTML contains no newer valid task.
+        The import task with the greatest number above the baseline, or
+        ``None`` if the queue holds no newer import task.
     """
     tasks = [
-        task for task in parse_import_queue(html) if task.cron_num > baseline_cron_num
+        task for task in parse_import_queue(queues) if task.cron_num > baseline_cron_num
     ]
     if not tasks:
         return None
     return max(tasks, key=lambda task: task.cron_num)
 
 
-def ensure_import_succeeded(task: ImportQueueItem) -> None:
-    """Raise an error if an import task reports a failure status.
+def is_import_done(task: ImportQueueItem) -> bool:
+    """Tell whether an import task finished successfully.
 
     Args:
-        task: Parsed queue item whose status should be checked.
+        task: Parsed queue item.
 
     Returns:
-        ``None`` when the task status does not indicate failure.
+        ``True`` when the CMS reports the ``done`` status without an error code.
+    """
+    return task.error == 0 and task.status.casefold() == QUEUE_DONE_STATUS
+
+
+def ensure_import_succeeded(task: ImportQueueItem) -> None:
+    """Raise an error if an import task reports a failure.
+
+    Args:
+        task: Parsed queue item whose status and error code should be checked.
+
+    Returns:
+        ``None`` when the task does not indicate failure.
 
     Raises:
-        ImportQueueError: If the status contains a recognized failure marker.
+        ImportQueueError: If the task has a non-zero error code or its status
+            contains a recognized failure marker.
     """
+    if task.error:
+        raise ImportQueueError(
+            f"Import task #{task.cron_num} failed with error code {task.error} "
+            f"(status: {task.status})"
+        )
     lowered_status = task.status.casefold()
     if (
         "ошиб" in lowered_status

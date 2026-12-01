@@ -1,4 +1,4 @@
-"""Tests for the uploader's URL, upload-response and queue-HTML helpers."""
+"""Tests for the uploader's URL, upload-response and queue helpers."""
 
 import json
 
@@ -12,9 +12,12 @@ from app.uploader.utils import (
     admin_url,
     ensure_import_succeeded,
     extract_uploaded_file_id,
+    is_import_done,
     latest_cron_num,
     newest_task_after,
     parse_import_queue,
+    queue_list_params,
+    queue_list_url,
     random_query_value,
 )
 
@@ -35,14 +38,14 @@ def file_input(**record):
     return f"<input name='file_json' value='{json.dumps(record)}'>"
 
 
-def queue_row(number, status):
-    """Render one row of the CMS import queue."""
-    return (
-        '<div class="cron-list-item">'
-        f'<span class="cron-num">#{number}</span>'
-        f'<span class="cron-status">{status}</span>'
-        "</div>"
-    )
+def entry(number, status="done", error="0", code="shop2_product_import"):
+    """Build one entry of the CMS v2 queue response."""
+    return {
+        "queue_id": str(number),
+        "status": status,
+        "error": error,
+        "code": code,
+    }
 
 
 def test_admin_url_joins_the_endpoint_to_the_base_url():
@@ -60,6 +63,24 @@ def test_admin_url_normalizes_slashes_at_the_boundary():
 def test_access_value_is_decoded_exactly_once():
     assert access_value(make_settings(access="u%3B123")) == "u;123"
     assert access_value(make_settings(access="u%253B123")) == "u%3B123"
+
+
+def test_queue_url_points_at_the_v2_endpoint_of_the_site():
+    assert queue_list_url(make_settings()) == (
+        "https://cms.example/-/cms/v2/cron-queue/list"
+    )
+
+
+def test_queue_params_select_the_product_queue_of_the_shop():
+    params = queue_list_params(make_settings())
+
+    assert dict(params) == {
+        "ver_id": "1",
+        "access": "u;123",
+        "module": "shop2",
+        "mode": "products",
+        "object_id": "5",
+    }
 
 
 @pytest.mark.parametrize(("raw", "expected"), [(0, "1000"), (8999, "9999")])
@@ -119,60 +140,88 @@ def test_extract_uploaded_file_id_fails_when_nothing_matches():
         extract_uploaded_file_id(html, "processed.csv")
 
 
-def test_parse_import_queue_reads_numbers_and_statuses():
-    html = queue_row(7, "Готово") + queue_row(8, "Выполняется")
+def test_parse_import_queue_reads_numbers_statuses_and_errors():
+    queues = [entry(7), entry(8, "process"), entry(9, "error", error="2")]
 
-    assert parse_import_queue(html) == [
-        ImportQueueItem(cron_num=7, status="Готово"),
-        ImportQueueItem(cron_num=8, status="Выполняется"),
+    assert parse_import_queue(queues) == [
+        ImportQueueItem(cron_num=7, status="done"),
+        ImportQueueItem(cron_num=8, status="process"),
+        ImportQueueItem(cron_num=9, status="error", error=2),
     ]
 
 
-def test_parse_import_queue_accepts_numbers_without_a_hash_prefix():
-    html = queue_row(7, "Готово").replace("#7", "7")
+def test_parse_import_queue_skips_other_kinds_of_tasks():
+    queues = [entry(7, code="export_shop2_products"), entry(8)]
 
-    assert parse_import_queue(html) == [ImportQueueItem(cron_num=7, status="Готово")]
-
-
-def test_parse_import_queue_joins_status_fragments_from_nested_elements():
-    html = queue_row(3, "<b>Ожидает</b>\n   <i>запуска</i>")
-
-    assert parse_import_queue(html)[0].status == "Ожидает запуска"
+    assert parse_import_queue(queues) == [ImportQueueItem(cron_num=8, status="done")]
 
 
-def test_parse_import_queue_skips_incomplete_and_malformed_rows():
-    html = (
-        '<div class="cron-list-item"><span class="cron-num">#1</span></div>'
-        '<div class="cron-list-item"><span class="cron-status">Готово</span></div>'
-        + queue_row("abc", "Готово")
-        + queue_row(4, "Готово")
-    )
+@pytest.mark.parametrize("empty_error", [None, "", 0, "0"])
+def test_parse_import_queue_treats_a_missing_error_as_no_error(empty_error):
+    task = parse_import_queue([entry(7, error=empty_error)])[0]
 
-    assert parse_import_queue(html) == [ImportQueueItem(cron_num=4, status="Готово")]
+    assert task.error == 0
 
 
-def test_latest_cron_num_is_the_highest_number():
-    html = queue_row(3, "Готово") + queue_row(11, "Готово") + queue_row(9, "Готово")
+def test_parse_import_queue_skips_incomplete_and_malformed_entries():
+    queues = [
+        {"code": "shop2_product_import", "status": "done"},
+        entry("abc"),
+        entry(0),
+        entry(3, error="-1"),
+        entry(4, error="oops"),
+        "junk",
+        None,
+        entry(5),
+    ]
 
-    assert latest_cron_num(html) == 11
+    assert parse_import_queue(queues) == [ImportQueueItem(cron_num=5, status="done")]
+
+
+def test_parse_import_queue_tolerates_a_missing_status():
+    task = parse_import_queue([entry(7, status=None)])[0]
+
+    assert task.status == ""
+
+
+def test_latest_cron_num_is_the_highest_import_number():
+    queues = [entry(3), entry(11), entry(9), entry(50, code="export_shop2_products")]
+
+    assert latest_cron_num(queues) == 11
 
 
 def test_latest_cron_num_is_zero_for_an_empty_queue():
-    assert latest_cron_num("<html></html>") == 0
+    assert latest_cron_num([]) == 0
 
 
 def test_newest_task_after_returns_the_highest_newer_task():
-    html = queue_row(5, "Готово") + queue_row(8, "Выполняется") + queue_row(7, "Ждёт")
+    queues = [entry(5), entry(8, "process"), entry(7, "new")]
 
-    assert newest_task_after(html, 5) == ImportQueueItem(
-        cron_num=8, status="Выполняется"
-    )
+    assert newest_task_after(queues, 5) == ImportQueueItem(cron_num=8, status="process")
 
 
 def test_newest_task_after_ignores_tasks_at_or_below_the_baseline():
-    html = queue_row(4, "Готово") + queue_row(5, "Готово")
+    queues = [entry(4), entry(5)]
 
-    assert newest_task_after(html, 5) is None
+    assert newest_task_after(queues, 5) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "expected"),
+    [
+        ("done", 0, True),
+        ("DONE", 0, True),
+        ("done", 1, False),
+        ("process", 0, False),
+        ("", 0, False),
+    ],
+)
+def test_an_import_is_done_only_with_the_done_status_and_no_error(
+    status, error, expected
+):
+    task = ImportQueueItem(cron_num=7, status=status, error=error)
+
+    assert is_import_done(task) is expected
 
 
 @pytest.mark.parametrize(
@@ -183,6 +232,13 @@ def test_failure_statuses_raise(status):
         ensure_import_succeeded(ImportQueueItem(cron_num=7, status=status))
 
 
-@pytest.mark.parametrize("status", ["Готово", "В очереди", "Выполняется", ""])
+def test_a_non_zero_error_code_raises_even_with_a_harmless_status():
+    task = ImportQueueItem(cron_num=7, status="done", error=2)
+
+    with pytest.raises(ImportQueueError, match="error code 2"):
+        ensure_import_succeeded(task)
+
+
+@pytest.mark.parametrize("status", ["done", "new", "process", ""])
 def test_non_failure_statuses_pass(status):
     ensure_import_succeeded(ImportQueueItem(cron_num=7, status=status))
