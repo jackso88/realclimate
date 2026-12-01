@@ -29,15 +29,19 @@ SETTINGS = Settings(
 
 
 class FakeResponse:
-    """Minimal HTTP response with a controllable status check."""
+    """Minimal HTTP response with a controllable status check and JSON body."""
 
-    def __init__(self, text="", error=None):
+    def __init__(self, text="", error=None, payload=None):
         self.text = text
         self.error = error
+        self.payload = payload
 
     def raise_for_status(self):
         if self.error:
             raise self.error
+
+    def json(self):
+        return self.payload
 
 
 class FakeSession:
@@ -62,15 +66,20 @@ def upload_response(file_id="99", filename="processed.csv"):
     return FakeResponse(f"<input name='file_json' value='{json.dumps(record)}'>")
 
 
-def queue_page(*tasks):
-    rows = "".join(
-        '<div class="cron-list-item">'
-        f'<span class="cron-num">#{number}</span>'
-        f'<span class="cron-status">{status}</span>'
-        "</div>"
-        for number, status in tasks
-    )
-    return FakeResponse(f"<html>{rows}</html>")
+def entry(number, status="done", error="0", code="shop2_product_import"):
+    """Build one entry of the CMS v2 queue response."""
+    return {
+        "queue_id": str(number),
+        "status": status,
+        "error": error,
+        "code": code,
+        "data": [],
+    }
+
+
+def queue_page(*entries):
+    queues = {"queues": list(entries), "count_non_ready": 0}
+    return FakeResponse(payload={"items": queues})
 
 
 def test_upload_rejects_content_above_the_cms_limit(monkeypatch):
@@ -128,17 +137,29 @@ def test_upload_fails_when_the_reply_does_not_describe_the_file():
         upload_processed_content(session, SETTINGS, b"data")
 
 
-def test_latest_import_number_comes_from_the_shop_queue_view():
-    session = FakeSession(gets=[queue_page((3, "Готово"), (12, "Готово"))])
+def test_latest_import_number_comes_from_the_v2_queue_endpoint():
+    session = FakeSession(gets=[queue_page(entry(3), entry(12))])
 
     assert get_latest_import_cron_num(session, SETTINGS) == 12
 
     _, url, kwargs = session.calls[0]
     params = dict(kwargs["params"])
-    assert url == "https://cms.example/-/cms/v1/shop2/"
-    assert params["act"] == "view"
-    assert params["object_id"] == "5"
-    assert params["access"] == "u;123"
+    assert url == "https://cms.example/-/cms/v2/cron-queue/list"
+    assert params == {
+        "ver_id": "1",
+        "access": "u;123",
+        "module": "shop2",
+        "mode": "products",
+        "object_id": "5",
+    }
+    assert kwargs["headers"] == {"Accept": "application/json"}
+
+
+def test_latest_import_number_ignores_exports():
+    export = entry(40, code="export_shop2_products")
+    session = FakeSession(gets=[queue_page(entry(3), export)])
+
+    assert get_latest_import_cron_num(session, SETTINGS) == 3
 
 
 def test_latest_import_number_is_zero_for_an_empty_queue():
@@ -152,6 +173,17 @@ def test_latest_import_number_propagates_http_errors():
     session = FakeSession(gets=[FakeResponse(error=error)])
 
     with pytest.raises(requests.ConnectionError):
+        get_latest_import_cron_num(session, SETTINGS)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [None, {}, {"items": []}, {"items": {"queues": "x"}}],
+)
+def test_an_unexpected_queue_response_is_reported_clearly(payload):
+    session = FakeSession(gets=[FakeResponse(payload=payload)])
+
+    with pytest.raises(ImportQueueError, match="queue response"):
         get_latest_import_cron_num(session, SETTINGS)
 
 
@@ -189,29 +221,39 @@ def test_start_import_propagates_http_errors():
 def test_wait_returns_the_new_task_once_it_is_done(uploader_no_sleep):
     session = FakeSession(
         gets=[
-            queue_page((5, "Готово")),
-            queue_page((5, "Готово"), (6, "Выполняется")),
-            queue_page((5, "Готово"), (6, "Готово")),
+            queue_page(entry(5)),
+            queue_page(entry(5), entry(6, status="process")),
+            queue_page(entry(5), entry(6)),
         ]
     )
 
     task = wait_for_import_completion(session, SETTINGS, baseline_cron_num=5)
 
-    assert task == ImportQueueItem(cron_num=6, status="Готово")
+    assert task == ImportQueueItem(cron_num=6, status="done")
     assert len(session.calls) == 3
     assert uploader_no_sleep == [5, 5]
 
 
 def test_wait_ignores_tasks_that_existed_before_submission(uploader_no_sleep):
-    session = FakeSession(gets=[queue_page((5, "Готово")), queue_page((6, "Готово"))])
+    session = FakeSession(gets=[queue_page(entry(5)), queue_page(entry(6))])
 
     task = wait_for_import_completion(session, SETTINGS, baseline_cron_num=5)
 
     assert task.cron_num == 6
 
 
+def test_wait_ignores_other_kinds_of_tasks(uploader_no_sleep):
+    export = entry(6, code="export_shop2_products")
+    session = FakeSession(gets=[queue_page(export), queue_page(export, entry(7))])
+
+    task = wait_for_import_completion(session, SETTINGS, baseline_cron_num=5)
+
+    assert task.cron_num == 7
+
+
 def test_wait_stops_immediately_when_the_import_fails(uploader_no_sleep):
-    session = FakeSession(gets=[queue_page((6, "Ошибка импорта"))])
+    failed = entry(6, status="error", error="1")
+    session = FakeSession(gets=[queue_page(failed)])
 
     with pytest.raises(ImportQueueError, match="#6"):
         wait_for_import_completion(session, SETTINGS, baseline_cron_num=5)
@@ -220,10 +262,17 @@ def test_wait_stops_immediately_when_the_import_fails(uploader_no_sleep):
     assert uploader_no_sleep == []
 
 
+def test_wait_does_not_accept_done_with_an_error_code(uploader_no_sleep):
+    session = FakeSession(gets=[queue_page(entry(6, status="done", error="3"))])
+
+    with pytest.raises(ImportQueueError, match="error code 3"):
+        wait_for_import_completion(session, SETTINGS, baseline_cron_num=5)
+
+
 def test_wait_times_out_and_reports_the_last_status(monkeypatch, uploader_no_sleep):
     clock = iter([0, 10_000])
     monkeypatch.setattr(queue_processor, "monotonic", lambda: next(clock))
-    session = FakeSession(gets=[queue_page((6, "Выполняется"))])
+    session = FakeSession(gets=[queue_page(entry(6, status="process"))])
 
     with pytest.raises(ImportQueueError) as error:
         wait_for_import_completion(
@@ -231,14 +280,14 @@ def test_wait_times_out_and_reports_the_last_status(monkeypatch, uploader_no_sle
         )
 
     assert "#6" in str(error.value)
-    assert "Выполняется" in str(error.value)
+    assert "process" in str(error.value)
     assert "30 seconds" in str(error.value)
 
 
 def test_wait_times_out_when_the_task_never_appears(monkeypatch, uploader_no_sleep):
     clock = iter([0, 10_000])
     monkeypatch.setattr(queue_processor, "monotonic", lambda: next(clock))
-    session = FakeSession(gets=[queue_page((5, "Готово"))])
+    session = FakeSession(gets=[queue_page(entry(5))])
 
     with pytest.raises(ImportQueueError) as error:
         wait_for_import_completion(
