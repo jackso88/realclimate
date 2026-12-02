@@ -11,9 +11,13 @@ from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
     ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
+    REFERENCE_SNAPSHOT_GET,
+    REFERENCE_SNAPSHOT_SET,
     AbsentArticlesImportLegacy,
     AbsentArticlesReplace,
     AbsentArticlesState,
+    ReferenceSnapshotSet,
+    ReferenceSnapshotState,
 )
 from realclimate_contracts.topics import DB_REQUESTS
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,14 +27,17 @@ from app.db_service.config import configure_logging, load_settings
 from app.db_service.database import create_session_factory
 from app.db_service.repository import (
     get_absent_articles,
+    get_reference_digest,
     import_legacy_absent_articles,
     is_legacy_import_done,
     replace_absent_articles,
+    set_reference_digest,
 )
 from app.messaging.kafka import publish_reply, run_consumer
 
 logger = logging.getLogger(__name__)
 
+# Clients (app.messaging.db_client) treat this prefix as a retryable outage.
 DATABASE_UNAVAILABLE = "DB_BACKEND_UNAVAILABLE"
 
 
@@ -54,10 +61,23 @@ def _import_legacy_absent_articles(session: Session, payload: dict[str, Any]) ->
     return {}
 
 
+def _get_reference_snapshot(session: Session, _payload: dict[str, Any]) -> dict:
+    state = ReferenceSnapshotState(sha256=get_reference_digest(session))
+    return state.model_dump(mode="json")
+
+
+def _set_reference_snapshot(session: Session, payload: dict[str, Any]) -> dict:
+    request = ReferenceSnapshotSet.model_validate(payload)
+    set_reference_digest(session, request.sha256)
+    return {}
+
+
 COMMAND_HANDLERS: dict[str, Callable[[Session, dict[str, Any]], dict]] = {
     ABSENT_ARTICLES_GET: _get_absent_articles,
     ABSENT_ARTICLES_REPLACE: _replace_absent_articles,
     ABSENT_ARTICLES_IMPORT_LEGACY: _import_legacy_absent_articles,
+    REFERENCE_SNAPSHOT_GET: _get_reference_snapshot,
+    REFERENCE_SNAPSHOT_SET: _set_reference_snapshot,
 }
 
 
