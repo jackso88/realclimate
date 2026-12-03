@@ -230,7 +230,9 @@ def test_completed_duplicate_event_is_ignored(monkeypatch, tmp_path):
     pending = FakePendingInputs()
     pending.done.add("pipeline-1")
 
-    consumer.handle_process(make_reference(), FakeBus(), settings, pending, FakeDbClient())
+    consumer.handle_process(
+        make_reference(), FakeBus(), settings, pending, FakeDbClient()
+    )
 
     assert "pipeline-1" not in pending.parts
     assert pending.completed == []

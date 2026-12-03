@@ -56,9 +56,7 @@ class DbClient:
         self.response_group = response_group
         self.timeout = timeout
 
-    def _call(
-        self, command: str, payload: BaseModel | None = None
-    ) -> dict[str, Any]:
+    def _call(self, command: str, payload: BaseModel | None = None) -> dict[str, Any]:
         """Send one command and return the payload of its answer.
 
         Args:
