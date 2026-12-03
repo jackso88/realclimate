@@ -17,7 +17,6 @@ from app.messaging.exceptions import RetryableMessageError
 from realclimate_contracts.topics import (
     REFERENCE_DOWNLOADS,
     REFERENCE_PIPELINE_COMPLETED,
-    REFERENCE_SNAPSHOT_STATE,
     REFERENCE_SYNC_REQUESTS,
 )
 
@@ -136,6 +135,33 @@ def test_transient_google_timeout_is_reported_and_left_for_retry(reference_sheet
     reference_sheet.publish.assert_not_called()
 
 
+def test_database_outage_is_reported_and_left_for_retry(reference_sheet):
+    reference_sheet.publish.side_effect = RetryableMessageError(
+        "The database service did not answer reference_snapshot.get in time"
+    )
+
+    with pytest.raises(RetryableMessageError, match="database service"):
+        consumer.handle_request(make_request(), object())
+
+    reference_sheet.failure.assert_called_once()
+
+
+def test_database_outage_during_checkpoint_is_left_for_retry(reference_sheet):
+    reference_sheet.checkpoint.side_effect = RetryableMessageError(
+        "The database service did not answer reference_snapshot.set in time"
+    )
+    completion = Envelope.create(
+        "pipeline_completed",
+        {"reference_sha256": "digest"},
+        correlation_id="completed-run",
+    )
+
+    with pytest.raises(RetryableMessageError, match="database service"):
+        consumer.handle_request(completion, object())
+
+    reference_sheet.failure.assert_called_once()
+
+
 def test_authentication_failure_is_published_as_a_failure_event(reference_sheet):
     error = ReferenceAuthenticationError("Google OAuth authorization failed")
     reference_sheet.credentials.side_effect = error
@@ -199,11 +225,13 @@ def test_main_runs_the_reference_downloader_worker(monkeypatch):
 def test_publisher_skips_identical_reference_bytes():
     bus = Mock()
     digest = hashlib.sha256(b"same bytes").hexdigest()
-    previous = Envelope.create("reference_snapshot_state", {"sha256": digest})
-    bus.read_latest.return_value = previous
+    db_client = Mock()
+    db_client.get_reference_digest.return_value = digest
     request = make_request()
 
-    changed = producer.publish_reference_if_changed(bus, request, b"same bytes")
+    changed = producer.publish_reference_if_changed(
+        bus, request, b"same bytes", db_client=db_client
+    )
 
     assert changed is False
     bus.publish.assert_not_called()
@@ -211,10 +239,13 @@ def test_publisher_skips_identical_reference_bytes():
 
 def test_publisher_emits_changed_snapshot_and_advances_state():
     bus = Mock()
-    bus.read_latest.return_value = None
+    db_client = Mock()
+    db_client.get_reference_digest.return_value = None
     request = make_request()
 
-    changed = producer.publish_reference_if_changed(bus, request, b"new bytes")
+    changed = producer.publish_reference_if_changed(
+        bus, request, b"new bytes", db_client=db_client
+    )
 
     assert changed is True
     bus.publish.assert_called_once()
@@ -225,25 +256,68 @@ def test_publisher_emits_changed_snapshot_and_advances_state():
         decode_bytes(snapshot_event.payload["reference_csv_gzip_base64"])
         == b"new bytes"
     )
-    bus.read_latest.assert_called_once_with(REFERENCE_SNAPSHOT_STATE)
+    db_client.get_reference_digest.assert_called_once_with()
+
+
+def test_publisher_publishes_when_the_stored_digest_is_different():
+    bus = Mock()
+    db_client = Mock()
+    db_client.get_reference_digest.return_value = hashlib.sha256(b"old").hexdigest()
+
+    changed = producer.publish_reference_if_changed(
+        bus, make_request(), b"new bytes", db_client=db_client
+    )
+
+    assert changed is True
 
 
 def test_checkpoint_persists_the_digest_after_pipeline_completion():
     bus = Mock()
+    db_client = Mock()
     completion = Envelope.create(
         "pipeline_completed",
         {"reference_sha256": "digest"},
         correlation_id="completed-run",
     )
 
-    producer.checkpoint_completed_reference(bus, completion)
+    producer.checkpoint_completed_reference(bus, completion, db_client=db_client)
 
-    bus.publish.assert_called_once()
-    topic, state = bus.publish.call_args.args
-    assert topic == REFERENCE_SNAPSHOT_STATE
-    assert bus.publish.call_args.kwargs == {"key": "reference-snapshot"}
-    assert state.payload == {"sha256": "digest"}
-    assert state.correlation_id == "completed-run"
+    db_client.set_reference_digest.assert_called_once_with("digest")
+    bus.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("payload", [{}, {"reference_sha256": ""}])
+def test_checkpoint_rejects_a_completion_without_a_digest(payload):
+    db_client = Mock()
+    completion = Envelope.create("pipeline_completed", payload)
+
+    with pytest.raises(ValueError, match="missing reference_sha256"):
+        producer.checkpoint_completed_reference(Mock(), completion, db_client=db_client)
+
+    db_client.set_reference_digest.assert_not_called()
+
+
+def test_checkpoint_rejects_other_commands():
+    db_client = Mock()
+    event = Envelope.create("something_else", {"reference_sha256": "digest"})
+
+    with pytest.raises(ValueError, match="Unsupported reference completion"):
+        producer.checkpoint_completed_reference(Mock(), event, db_client=db_client)
+
+    db_client.set_reference_digest.assert_not_called()
+
+
+def test_producer_builds_its_database_client_from_the_bus(monkeypatch):
+    client = Mock()
+    client.get_reference_digest.return_value = None
+    created = Mock(return_value=client)
+    monkeypatch.setattr(producer, "DbClient", created)
+    bus = Mock()
+
+    producer.publish_reference_if_changed(bus, make_request(), b"bytes")
+
+    created.assert_called_once_with(bus, response_group=producer.DB_RESPONSE_GROUP)
+    assert producer.DB_RESPONSE_GROUP == "downloader-reference-db-responses"
 
 
 def test_pipeline_completion_is_checkpointed_without_loading_google_credentials(
