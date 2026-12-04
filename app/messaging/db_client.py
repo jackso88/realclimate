@@ -8,11 +8,13 @@ from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
     ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
+    CATALOG_INGEST,
     REFERENCE_SNAPSHOT_GET,
     REFERENCE_SNAPSHOT_SET,
     AbsentArticlesImportLegacy,
     AbsentArticlesReplace,
     AbsentArticlesState,
+    CatalogChunk,
     ReferenceSnapshotSet,
     ReferenceSnapshotState,
 )
@@ -144,3 +146,12 @@ class DbClient:
             pydantic.ValidationError: If the digest is not a SHA-256 hex string.
         """
         self._call(REFERENCE_SNAPSHOT_SET, ReferenceSnapshotSet(sha256=digest))
+
+    def ingest_catalog_chunk(self, chunk: CatalogChunk) -> None:
+        """Record one part of a catalogue snapshot in the analytics history.
+
+        Args:
+            chunk: The part of the snapshot to apply. Sending a chunk again
+                records nothing new.
+        """
+        self._call(CATALOG_INGEST, chunk)

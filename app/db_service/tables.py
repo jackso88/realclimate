@@ -137,19 +137,22 @@ class Product(Base):
 
 
 class CatalogEvent(Base):
-    """One recorded state of a product at the moment its price, stock or
-    visibility changed, or when it first appeared.
+    """One recorded state of a product when it first appeared or changed.
 
-    Every event carries the state after the change (``*_new``) and, except for
-    the first sighting, the state before it (``*_old``). The history of a
-    product can therefore be read from its events alone, and an estimate of
-    sales is the drop between ``amount_old`` and ``amount_new``.
+    An event is written when the price, stock or visibility of a product
+    changes, and when the product is seen for the first time. Every event
+    carries the state after the change (``*_new``) and, except for the first
+    sighting, the state before it (``*_old``). The history of a product can
+    therefore be read from its events alone, and an estimate of sales is the
+    drop between ``amount_old`` and ``amount_new``.
     """
 
     __tablename__ = "catalog_events"
     __table_args__ = (
         UniqueConstraint(
-            "run_id", "article", name="uq_catalog_events_run_id_article"
+            "run_id",
+            "article",
+            name="uq_catalog_events_run_id_article",
         ),
         Index("ix_catalog_events_article_observed_at", "article", "observed_at"),
         {"comment": "History of product price, stock and visibility changes"},
