@@ -3,27 +3,37 @@
 import hashlib
 
 from realclimate_contracts import Envelope
+from realclimate_contracts.topics import REFERENCE_DOWNLOADS
+from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
 from app.messaging.payloads import encode_bytes
-from realclimate_contracts.topics import REFERENCE_DOWNLOADS, REFERENCE_SNAPSHOT_STATE
+
+DB_RESPONSE_GROUP = "downloader-reference-db-responses"
 
 
 def publish_reference_if_changed(
-    bus: KafkaBus, request: Envelope, content: bytes
+    bus: KafkaBus,
+    request: Envelope,
+    content: bytes,
+    db_client: DbClient | None = None,
 ) -> bool:
     """Publish a new reference snapshot only when its bytes have changed.
 
     Args:
-        bus: Kafka producer and compacted-state reader.
+        bus: Kafka producer; also carries the database service requests.
         request: Scheduled synchronization event carrying the pipeline ID.
         content: Serialized CSV bytes downloaded from Google Sheets.
+        db_client: Database service client; created from ``bus`` when omitted.
 
     Returns:
         ``True`` when a changed snapshot was published, otherwise ``False``.
+
+    Raises:
+        RetryableMessageError: If the database service cannot be reached.
     """
+    db_client = db_client or DbClient(bus, response_group=DB_RESPONSE_GROUP)
     digest = hashlib.sha256(content).hexdigest()
-    latest = bus.read_latest(REFERENCE_SNAPSHOT_STATE)
-    if latest and latest.payload.get("sha256") == digest:
+    if db_client.get_reference_digest() == digest:
         return False
 
     bus.publish(
@@ -41,12 +51,21 @@ def publish_reference_if_changed(
     return True
 
 
-def checkpoint_completed_reference(bus: KafkaBus, completion_event: Envelope) -> None:
+def checkpoint_completed_reference(
+    bus: KafkaBus,
+    completion_event: Envelope,
+    db_client: DbClient | None = None,
+) -> None:
     """Persist the reference digest after the full pipeline succeeds.
 
     Args:
-        bus: Kafka producer used to write the compacted fingerprint state.
+        bus: Kafka bus that carries the database service requests.
         completion_event: Completion event containing a digest and correlation ID.
+        db_client: Database service client; created from ``bus`` when omitted.
+
+    Raises:
+        ValueError: If the event is not a completion or carries no digest.
+        RetryableMessageError: If the database service cannot be reached.
     """
     if completion_event.command != "pipeline_completed":
         raise ValueError(
@@ -55,12 +74,5 @@ def checkpoint_completed_reference(bus: KafkaBus, completion_event: Envelope) ->
     digest = completion_event.payload.get("reference_sha256")
     if not isinstance(digest, str) or not digest:
         raise ValueError("Pipeline completion is missing reference_sha256")
-    bus.publish(
-        REFERENCE_SNAPSHOT_STATE,
-        Envelope.create(
-            "reference_snapshot_state",
-            {"sha256": digest},
-            correlation_id=completion_event.correlation_id,
-        ),
-        key="reference-snapshot",
-    )
+    db_client = db_client or DbClient(bus, response_group=DB_RESPONSE_GROUP)
+    db_client.set_reference_digest(digest)

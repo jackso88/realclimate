@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.db_service.tables import AbsentArticle, AppState
 
 LEGACY_IMPORT_FLAG = "absent_articles.legacy_import_done"
+REFERENCE_DIGEST_KEY = "reference_snapshot.sha256"
 # Keeps the number of bind parameters of one DELETE well below database limits.
 DELETE_CHUNK_SIZE = 1000
 
@@ -81,3 +82,30 @@ def import_legacy_absent_articles(session: Session, articles: Iterable[str]) -> 
     replace_absent_articles(session, articles)
     session.add(AppState(key=LEGACY_IMPORT_FLAG, value="1"))
     return True
+
+
+def get_reference_digest(session: Session) -> str | None:
+    """Return the fingerprint of the last fully processed reference CSV.
+
+    Args:
+        session: Open database session.
+
+    Returns:
+        The stored SHA-256 hex digest, or ``None`` when none is stored yet.
+    """
+    state = session.get(AppState, REFERENCE_DIGEST_KEY)
+    return state.value if state is not None else None
+
+
+def set_reference_digest(session: Session, digest: str) -> None:
+    """Store the fingerprint of a reference CSV the pipeline has processed.
+
+    Args:
+        session: Open database session; the caller commits.
+        digest: Lowercase hexadecimal SHA-256 of the reference CSV.
+    """
+    state = session.get(AppState, REFERENCE_DIGEST_KEY)
+    if state is None:
+        session.add(AppState(key=REFERENCE_DIGEST_KEY, value=digest))
+    else:
+        state.value = digest

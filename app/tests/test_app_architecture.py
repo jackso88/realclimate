@@ -41,15 +41,9 @@ ALLOWED_SERVICE_DEPENDENCIES = {
     ("uploader", "admin_auth"),
 }
 
-# Topics that are still deployed and used by the core worker but are no longer
-# part of the shared registry. They go away once the core's state moves to the
-# database service.
-TRANSITIONAL_TOPICS = {"core.absent-articles.state"}
-
 
 def topic_names():
-    shared = {value for name, value in vars(topics).items() if name.isupper()}
-    return shared | TRANSITIONAL_TOPICS
+    return {value for name, value in vars(topics).items() if name.isupper()}
 
 
 def production_sources():

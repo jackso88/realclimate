@@ -41,6 +41,10 @@ def handle_request(message, bus, settings: Settings | None = None) -> None:
         message: Scheduled synchronization event carrying the pipeline ID.
         bus: Kafka bus used to compare state and publish events.
         settings: Optional downloader settings injected once at worker startup.
+
+    Raises:
+        RetryableMessageError: If a transient failure (Google, the network or
+            the database service) means the event should be delivered again.
     """
     try:
         if message.command == "pipeline_completed":
@@ -130,6 +134,8 @@ def handle_request(message, bus, settings: Settings | None = None) -> None:
             raise RetryableMessageError(
                 "Could not publish reference downloader failure notification"
             ) from publish_error
+        if isinstance(error, RetryableMessageError):
+            raise
         if is_retryable_transport_error(error):
             raise RetryableMessageError(
                 "Transient failure while downloading the reference spreadsheet"
