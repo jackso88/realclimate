@@ -30,7 +30,7 @@ def run(session_factory, command, payload=None):
         command, payload, correlation_id="corr-1", reply_to=DB_RESPONSES
     )
     consumer.handle_request(request, bus, session_factory)
-    (_, reply, _) = bus.published[0]
+    _, reply, _ = bus.published[0]
     return reply
 
 
