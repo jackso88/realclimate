@@ -4,6 +4,7 @@ import logging
 from functools import partial
 from uuid import uuid4
 
+from confluent_kafka import KafkaError, KafkaException
 from realclimate_contracts import Envelope
 from realclimate_contracts.topics import (
     CORE_DUPLICATE_MAP_STATE,
@@ -51,8 +52,6 @@ def read_legacy_absent_articles(bus) -> set[str]:
     Raises:
         KafkaException: If Kafka fails for any reason other than a missing topic.
     """
-    from confluent_kafka import KafkaError, KafkaException
-
     try:
         latest = bus.read_latest(LEGACY_ABSENT_ARTICLES_STATE)
     except KafkaException as error:
