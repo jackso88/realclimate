@@ -11,11 +11,13 @@ from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
     ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
+    CATALOG_INGEST,
     REFERENCE_SNAPSHOT_GET,
     REFERENCE_SNAPSHOT_SET,
     AbsentArticlesImportLegacy,
     AbsentArticlesReplace,
     AbsentArticlesState,
+    CatalogChunk,
     ReferenceSnapshotSet,
     ReferenceSnapshotState,
 )
@@ -29,6 +31,7 @@ from app.db_service.repository import (
     get_absent_articles,
     get_reference_digest,
     import_legacy_absent_articles,
+    ingest_catalog_chunk,
     is_legacy_import_done,
     replace_absent_articles,
     set_reference_digest,
@@ -72,12 +75,26 @@ def _set_reference_snapshot(session: Session, payload: dict[str, Any]) -> dict:
     return {}
 
 
+def _ingest_catalog(session: Session, payload: dict[str, Any]) -> dict:
+    chunk = CatalogChunk.model_validate(payload)
+    events = ingest_catalog_chunk(session, chunk)
+    logger.info(
+        "Catalogue chunk %d/%d of run %s recorded %d events",
+        chunk.chunk_index + 1,
+        chunk.chunk_count,
+        chunk.run_id,
+        events,
+    )
+    return {}
+
+
 COMMAND_HANDLERS: dict[str, Callable[[Session, dict[str, Any]], dict]] = {
     ABSENT_ARTICLES_GET: _get_absent_articles,
     ABSENT_ARTICLES_REPLACE: _replace_absent_articles,
     ABSENT_ARTICLES_IMPORT_LEGACY: _import_legacy_absent_articles,
     REFERENCE_SNAPSHOT_GET: _get_reference_snapshot,
     REFERENCE_SNAPSHOT_SET: _set_reference_snapshot,
+    CATALOG_INGEST: _ingest_catalog,
 }
 
 
