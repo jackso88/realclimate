@@ -129,10 +129,6 @@ services:
           --command-config /tmp/kafka-client.properties \
           --create --if-not-exists --topic core.duplicate-map.state \
           --partitions 1 --replication-factor 1 --config cleanup.policy=compact
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
-          --command-config /tmp/kafka-client.properties \
-          --create --if-not-exists --topic reference.snapshot.state \
-          --partitions 1 --replication-factor 1 --config cleanup.policy=compact
     volumes:
       - *kafka_ca_volume
     restart: "no"
@@ -226,6 +222,19 @@ services:
     depends_on:
       kafka_init: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+      db_service: {condition: service_started}
+    restart: unless-stopped
+
+  analytics:
+    container_name: analytics
+    build: *app_build
+    command: ["python", "-m", "app.analytics.consumer"]
+    environment:
+      <<: *common_env
+    volumes:
+      - *kafka_ca_volume
+    depends_on:
+      kafka_init: {condition: service_completed_successfully}
       db_service: {condition: service_started}
     restart: unless-stopped
 
