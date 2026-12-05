@@ -87,8 +87,9 @@ def test_a_run_without_changes_has_nothing_to_record():
 
 def test_other_events_are_ignored():
     db = FakeDbClient()
+    message = results(csv_bytes(["NC-1"]), command="other")
 
-    consumer.handle_results(results(csv_bytes(["NC-1"]), command="other"), FakeBus(), db)
+    consumer.handle_results(message, FakeBus(), db)
 
     assert db.chunks == []
 
