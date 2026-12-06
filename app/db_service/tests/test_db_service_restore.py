@@ -122,34 +122,26 @@ def test_an_empty_database_is_restored_from_the_newest_backup(tmp_path):
     assert command[-1] == str(result)
 
 
-def test_the_connection_details_are_passed_without_exposing_the_password(tmp_path):
+def test_the_connection_is_passed_without_exposing_the_password(
+    tmp_path, monkeypatch
+):
     folder = make_backups(tmp_path / "backups", "realclimate-2026-12-07_1400.dump")
     runner = FakeRunner()
+    monkeypatch.setattr(restore, "create_engine", lambda url: create_engine("sqlite://"))
     url = "postgresql://app:s3cret@db.internal:6543/shop"
-    engine_calls = []
 
-    def fake_create_engine(target):
-        engine_calls.append(target)
-        return create_engine("sqlite://")
-
-    restore_module = restore
-    original = restore_module.create_engine
-    restore_module.create_engine = fake_create_engine
-    try:
-        with pytest.raises(RuntimeError, match="created no tables"):
-            restore_module.restore_if_empty(url, folder, runner)
-    finally:
-        restore_module.create_engine = original
+    # The fake runner restores nothing, so the post-restore check complains;
+    # the command it was given is what this test is about.
+    with pytest.raises(RuntimeError, match="created no tables"):
+        restore.restore_if_empty(url, folder, runner)
 
     (command, _, env) = runner.calls[0]
-    flags = dict(zip(command[3:-1:2], command[4:-1:2]))
-    assert flags["--host"] == "db.internal"
-    assert flags["--port"] == "6543"
-    assert flags["--username"] == "app"
-    assert flags["--dbname"] == "shop"
+    assert command[command.index("--host") + 1] == "db.internal"
+    assert command[command.index("--port") + 1] == "6543"
+    assert command[command.index("--username") + 1] == "app"
+    assert command[command.index("--dbname") + 1] == "shop"
     assert "s3cret" not in " ".join(command)
     assert env["PGPASSWORD"] == "s3cret"
-    assert engine_calls
 
 
 def test_a_failed_restore_stops_the_service_instead_of_starting_empty(tmp_path):

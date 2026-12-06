@@ -286,10 +286,34 @@ services:
     environment:
       <<: *common_env
       DATABASE_URL: *database_url
+      # Where the newest backup is looked up when the database is empty.
+      BACKUP_DIR: /backups
     volumes:
       - *kafka_ca_volume
+      - ${BACKUP_HOST_DIR:-/mnt/disk2/backups}:/backups:ro
     depends_on:
       kafka_init: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
+  db_backup:
+    container_name: db_backup
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.db_backup
+    # Reaps the short-lived processes that cron and the initial backup leave.
+    init: true
+    environment:
+      TZ: Europe/Minsk
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-realclimate}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PGDATABASE: ${POSTGRES_DB:-realclimate}
+      BACKUP_DIR: /backups
+      RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-31}
+    volumes:
+      - ${BACKUP_HOST_DIR:-/mnt/disk2/backups}:/backups
+    depends_on:
       postgres: {condition: service_healthy}
     restart: unless-stopped
 
