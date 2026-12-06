@@ -122,12 +122,12 @@ def test_an_empty_database_is_restored_from_the_newest_backup(tmp_path):
     assert command[-1] == str(result)
 
 
-def test_the_connection_is_passed_without_exposing_the_password(
-    tmp_path, monkeypatch
-):
+def test_the_connection_is_passed_without_exposing_the_password(tmp_path, monkeypatch):
     folder = make_backups(tmp_path / "backups", "realclimate-2026-12-07_1400.dump")
     runner = FakeRunner()
-    monkeypatch.setattr(restore, "create_engine", lambda url: create_engine("sqlite://"))
+    monkeypatch.setattr(
+        restore, "create_engine", lambda url: create_engine("sqlite://")
+    )
     url = "postgresql://app:s3cret@db.internal:6543/shop"
 
     # The fake runner restores nothing, so the post-restore check complains;
