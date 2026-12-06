@@ -94,6 +94,7 @@ class HealthMonitorEnvironment(BaseModel):
         "downloader_current",
         "downloader_reference",
         "db_service",
+        "analytics",
     )
 
     bootstrap_servers: str = Field(
