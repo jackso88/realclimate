@@ -114,7 +114,7 @@ def test_an_empty_database_is_restored_from_the_newest_backup(tmp_path):
     result = restore.restore_if_empty(url, folder, runner)
 
     assert result == folder / "realclimate-2026-12-07_1400.dump"
-    (command, check, _) = runner.calls[0]
+    command, check, _ = runner.calls[0]
     assert check is True
     assert command[0] == "pg_restore"
     assert "--single-transaction" in command
@@ -135,7 +135,7 @@ def test_the_connection_is_passed_without_exposing_the_password(tmp_path, monkey
     with pytest.raises(RuntimeError, match="created no tables"):
         restore.restore_if_empty(url, folder, runner)
 
-    (command, _, env) = runner.calls[0]
+    command, _, env = runner.calls[0]
     assert command[command.index("--host") + 1] == "db.internal"
     assert command[command.index("--port") + 1] == "6543"
     assert command[command.index("--username") + 1] == "app"
