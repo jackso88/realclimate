@@ -236,7 +236,7 @@ def test_the_command_stores_a_chunk_and_answers_without_error(session_factory):
 
     consumer.handle_request(request, bus, session_factory)
 
-    (_, reply, _) = bus.published[0]
+    _, reply, _ = bus.published[0]
     assert reply.error is None
     assert stored(session_factory) is not None
     assert len(events(session_factory)) == 1
@@ -250,7 +250,7 @@ def test_the_command_rejects_a_malformed_chunk(session_factory):
 
     consumer.handle_request(request, bus, session_factory)
 
-    (_, reply, _) = bus.published[0]
+    _, reply, _ = bus.published[0]
     assert "Invalid catalog.ingest payload" in reply.error
     assert events(session_factory) == []
 
