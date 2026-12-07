@@ -141,7 +141,8 @@ def make_database():
 
     for name in created:
         subprocess.run(
-            ["dropdb", "--if-exists", "--force", name], env=pg_env(admin_url)
+            ["dropdb", "--if-exists", "--force", name],
+            env=pg_env(admin_url),
         )
 
 
@@ -258,9 +259,7 @@ def test_a_database_that_has_data_is_never_overwritten(make_database, tmp_path):
     assert read_state(target)[0] == {"KEEP-ME"}
 
 
-def test_a_corrupt_backup_fails_and_leaves_the_database_empty(
-    make_database, tmp_path
-):
+def test_a_corrupt_backup_fails_and_leaves_the_database_empty(make_database, tmp_path):
     folder = tmp_path / "backups"
     folder.mkdir()
     (folder / "realclimate-2026-12-07_1400.dump").write_bytes(b"not a dump")
