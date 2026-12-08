@@ -1,0 +1,13 @@
+FROM alpine:3.22
+
+# The client tools must be at least as new as the server (postgres:17).
+RUN apk add --no-cache postgresql17-client tzdata
+
+COPY deploy/docker/backup/backup.sh /usr/local/bin/backup.sh
+COPY deploy/docker/backup/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Every Monday at 14:00 in the time zone of the container (TZ in compose).
+RUN chmod +x /usr/local/bin/backup.sh /usr/local/bin/entrypoint.sh \
+    && echo '0 14 * * 1 /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1' > /etc/crontabs/root
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
