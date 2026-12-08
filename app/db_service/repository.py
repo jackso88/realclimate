@@ -165,11 +165,12 @@ def ingest_catalog_chunk(session: Session, chunk: CatalogChunk) -> int:
         )
     )
 
-    events = 0
+    new_products: list[Product] = []
+    events: list[CatalogEvent] = []
     for product in products:
         row = stored.get(product.article)
         if row is None:
-            session.add(
+            new_products.append(
                 Product(
                     article=product.article,
                     name=product.name,
@@ -182,7 +183,7 @@ def ingest_catalog_chunk(session: Session, chunk: CatalogChunk) -> int:
                     last_seen_at=chunk.observed_at,
                 )
             )
-            session.add(
+            events.append(
                 CatalogEvent(
                     run_id=chunk.run_id,
                     article=product.article,
@@ -193,7 +194,6 @@ def ingest_catalog_chunk(session: Session, chunk: CatalogChunk) -> int:
                     hidden_new=product.hidden,
                 )
             )
-            events += 1
             continue
 
         _refresh_attributes(row, product)
@@ -207,7 +207,7 @@ def ingest_catalog_chunk(session: Session, chunk: CatalogChunk) -> int:
         )
         if unchanged or product.article in recorded:
             continue
-        session.add(
+        events.append(
             CatalogEvent(
                 run_id=chunk.run_id,
                 article=product.article,
@@ -223,5 +223,12 @@ def ingest_catalog_chunk(session: Session, chunk: CatalogChunk) -> int:
         row.price = product.price
         row.amount = product.amount
         row.hidden = product.hidden
-        events += 1
-    return events
+
+    # The models have no relationship between a product and its events, so the
+    # ORM cannot tell that an event must be inserted after its product and the
+    # order is not guaranteed. The products are therefore written first;
+    # PostgreSQL enforces the foreign key from the events to the products.
+    session.add_all(new_products)
+    session.flush()
+    session.add_all(events)
+    return len(events)
