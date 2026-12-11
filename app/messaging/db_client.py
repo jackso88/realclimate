@@ -4,6 +4,24 @@ from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel
+from realclimate_contracts.analytics import (
+    ANALYTICS_FILTERS,
+    ANALYTICS_PRICE_SERIES,
+    ANALYTICS_PRICE_VS_SALES,
+    ANALYTICS_PRODUCTS,
+    ANALYTICS_SALES_SERIES,
+    ANALYTICS_SEASONALITY,
+    AnalyticsFilter,
+    FilterOptions,
+    PriceSalesScatter,
+    PriceSeries,
+    ProductsPage,
+    ProductsQuery,
+    SalesSeries,
+    ScatterQuery,
+    Seasonality,
+    SeasonalityQuery,
+)
 from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
     ABSENT_ARTICLES_IMPORT_LEGACY,
@@ -155,3 +173,53 @@ class DbClient:
                 records nothing new.
         """
         self._call(CATALOG_INGEST, chunk)
+
+    def analytics_filters(self) -> FilterOptions:
+        """Read what the dashboard may offer in its filters."""
+        return FilterOptions.model_validate(self._call(ANALYTICS_FILTERS))
+
+    def analytics_products(self, query: ProductsQuery) -> ProductsPage:
+        """Read one page of the product list.
+
+        Args:
+            query: Search text, brand, folder and the page to return.
+        """
+        return ProductsPage.model_validate(self._call(ANALYTICS_PRODUCTS, query))
+
+    def analytics_sales_series(self, selection: AnalyticsFilter) -> SalesSeries:
+        """Read the estimated sales of every period of a slice.
+
+        Args:
+            selection: The slice of the history and the size of the periods.
+        """
+        return SalesSeries.model_validate(
+            self._call(ANALYTICS_SALES_SERIES, selection)
+        )
+
+    def analytics_price_series(self, selection: AnalyticsFilter) -> PriceSeries:
+        """Read the recorded prices of every period of a slice.
+
+        Args:
+            selection: The slice of the history and the size of the periods.
+        """
+        return PriceSeries.model_validate(
+            self._call(ANALYTICS_PRICE_SERIES, selection)
+        )
+
+    def analytics_price_vs_sales(self, query: ScatterQuery) -> PriceSalesScatter:
+        """Read the price against sales of the best-selling products.
+
+        Args:
+            query: The slice of the history and the largest number of points.
+        """
+        return PriceSalesScatter.model_validate(
+            self._call(ANALYTICS_PRICE_VS_SALES, query)
+        )
+
+    def analytics_seasonality(self, query: SeasonalityQuery) -> Seasonality:
+        """Read sales grouped by month of the year or day of the week.
+
+        Args:
+            query: The slice of the history and the kind of grouping.
+        """
+        return Seasonality.model_validate(self._call(ANALYTICS_SEASONALITY, query))
