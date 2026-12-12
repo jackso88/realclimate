@@ -357,9 +357,7 @@ def request(session_factory, command, payload=None):
 def test_the_sales_command_answers_with_a_series(history):
     selection = AnalyticsFilter(granularity="month")
 
-    reply = request(
-        history, ANALYTICS_SALES_SERIES, selection.model_dump(mode="json")
-    )
+    reply = request(history, ANALYTICS_SALES_SERIES, selection.model_dump(mode="json"))
 
     assert reply.error is None
     series = SalesSeries.model_validate(reply.payload)

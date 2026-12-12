@@ -192,9 +192,8 @@ class DbClient:
         Args:
             selection: The slice of the history and the size of the periods.
         """
-        return SalesSeries.model_validate(
-            self._call(ANALYTICS_SALES_SERIES, selection)
-        )
+        payload = self._call(ANALYTICS_SALES_SERIES, selection)
+        return SalesSeries.model_validate(payload)
 
     def analytics_price_series(self, selection: AnalyticsFilter) -> PriceSeries:
         """Read the recorded prices of every period of a slice.
@@ -202,9 +201,8 @@ class DbClient:
         Args:
             selection: The slice of the history and the size of the periods.
         """
-        return PriceSeries.model_validate(
-            self._call(ANALYTICS_PRICE_SERIES, selection)
-        )
+        payload = self._call(ANALYTICS_PRICE_SERIES, selection)
+        return PriceSeries.model_validate(payload)
 
     def analytics_price_vs_sales(self, query: ScatterQuery) -> PriceSalesScatter:
         """Read the price against sales of the best-selling products.
@@ -212,9 +210,8 @@ class DbClient:
         Args:
             query: The slice of the history and the largest number of points.
         """
-        return PriceSalesScatter.model_validate(
-            self._call(ANALYTICS_PRICE_VS_SALES, query)
-        )
+        payload = self._call(ANALYTICS_PRICE_VS_SALES, query)
+        return PriceSalesScatter.model_validate(payload)
 
     def analytics_seasonality(self, query: SeasonalityQuery) -> Seasonality:
         """Read sales grouped by month of the year or day of the week.

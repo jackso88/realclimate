@@ -344,7 +344,10 @@ def filter_options(session: Session) -> FilterOptions:
         the recorded times and prices.
     """
     brands = session.scalars(
-        select(Product.brand).where(Product.brand != "").distinct().order_by(Product.brand)
+        select(Product.brand)
+        .where(Product.brand != "")
+        .distinct()
+        .order_by(Product.brand)
     )
     categories = session.scalars(
         select(Product.category)
