@@ -1700,7 +1700,7 @@ dev = ["black", "build", "mypy", "pytest", "pytest-cov", "setuptools", "tox", "t
 
 [[package]]
 name = "realclimate-contracts"
-version = "0.3.0"
+version = "0.4.0"
 description = "Shared message contracts for the realclimate services"
 optional = false
 python-versions = ">=3.12,<4.0"
@@ -1714,8 +1714,8 @@ pydantic = ">=2.12.0,<3.0.0"
 [package.source]
 type = "git"
 url = "https://github.com/jackso88/realclimate-contracts.git"
-reference = "v0.3.0"
-resolved_reference = "d56f3b5007bbe88ec9d5052052af3d2bd163ae67"
+reference = "v0.4.0"
+resolved_reference = "505cdcf47052cb33c8242575dd02c9f38427ebe5"
 
 [[package]]
 name = "requests"
@@ -1975,4 +1975,4 @@ zstd = ["backports-zstd (>=1.0.0) ; python_version < \"3.14\""]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "21eb275ba0b83b627c2d285ee678427c068ff3904a58e94f3de000abf4c98fe6"
+content-hash = "e2e443b07a9e20ad72224a1d3e7bfc6203e53566b32b4c5e989c1c3d5dcfc57c"

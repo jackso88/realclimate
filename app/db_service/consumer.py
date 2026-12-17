@@ -5,8 +5,20 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from realclimate_contracts import Envelope
+from realclimate_contracts.analytics import (
+    ANALYTICS_FILTERS,
+    ANALYTICS_PRICE_SERIES,
+    ANALYTICS_PRICE_VS_SALES,
+    ANALYTICS_PRODUCTS,
+    ANALYTICS_SALES_SERIES,
+    ANALYTICS_SEASONALITY,
+    AnalyticsFilter,
+    ProductsQuery,
+    ScatterQuery,
+    SeasonalityQuery,
+)
 from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
     ABSENT_ARTICLES_IMPORT_LEGACY,
@@ -25,6 +37,7 @@ from realclimate_contracts.topics import DB_REQUESTS
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.db_service import analytics
 from app.db_service.config import configure_logging, load_settings
 from app.db_service.database import create_session_factory
 from app.db_service.repository import (
@@ -88,6 +101,23 @@ def _ingest_catalog(session: Session, payload: dict[str, Any]) -> dict:
     return {}
 
 
+def _analytics_filters(session: Session, _payload: dict[str, Any]) -> dict:
+    return analytics.filter_options(session).model_dump(mode="json")
+
+
+def _query(
+    request_model: type[BaseModel], run: Callable[[Session, Any], BaseModel]
+) -> Callable[[Session, dict[str, Any]], dict]:
+    """Build a handler that validates the payload, runs a query and dumps it."""
+
+    def handler(session: Session, payload: dict[str, Any]) -> dict:
+        return run(session, request_model.model_validate(payload)).model_dump(
+            mode="json"
+        )
+
+    return handler
+
+
 COMMAND_HANDLERS: dict[str, Callable[[Session, dict[str, Any]], dict]] = {
     ABSENT_ARTICLES_GET: _get_absent_articles,
     ABSENT_ARTICLES_REPLACE: _replace_absent_articles,
@@ -95,6 +125,12 @@ COMMAND_HANDLERS: dict[str, Callable[[Session, dict[str, Any]], dict]] = {
     REFERENCE_SNAPSHOT_GET: _get_reference_snapshot,
     REFERENCE_SNAPSHOT_SET: _set_reference_snapshot,
     CATALOG_INGEST: _ingest_catalog,
+    ANALYTICS_FILTERS: _analytics_filters,
+    ANALYTICS_PRODUCTS: _query(ProductsQuery, analytics.products_page),
+    ANALYTICS_SALES_SERIES: _query(AnalyticsFilter, analytics.sales_series),
+    ANALYTICS_PRICE_SERIES: _query(AnalyticsFilter, analytics.price_series),
+    ANALYTICS_PRICE_VS_SALES: _query(ScatterQuery, analytics.price_vs_sales),
+    ANALYTICS_SEASONALITY: _query(SeasonalityQuery, analytics.seasonality),
 }
 
 
