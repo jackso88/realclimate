@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from realclimate_contracts import Envelope, topics
 
+from app.dashboard.models import DashboardSettings
 from app.health_monitor.models import HealthMonitorEnvironment
 from app.downloader.current import consumer as current_consumer
 from app.downloader.reference import consumer as reference_consumer
@@ -171,3 +172,23 @@ def test_pub_sub_pipeline_routes_reference_to_current_and_core_to_uploader():
 
 def test_message_envelope_is_owned_by_the_shared_contracts_package():
     assert Envelope.__module__ == "realclimate_contracts.envelope"
+
+
+def test_the_dashboard_monitors_the_same_services_as_the_health_monitor():
+    assert (
+        DashboardSettings.DEFAULT_MONITORED_SERVICES
+        == HealthMonitorEnvironment.DEFAULT_MONITORED_SERVICES
+    )
+
+
+def test_the_dashboard_watches_the_group_of_every_consumer():
+    groups = set()
+    for path in production_sources():
+        text = path.read_text(encoding="utf-8")
+        groups.update(
+            re.findall(r'^\s+"([a-z-]+(?:-service|-notifications))",$', text, re.M)
+        )
+        groups.update(re.findall(r'^CONSUMER_GROUP = "([a-z-]+)"$', text, re.M))
+
+    assert groups <= set(DashboardSettings.DEFAULT_LAG_GROUPS)
+    assert groups
