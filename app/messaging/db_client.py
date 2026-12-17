@@ -1,9 +1,10 @@
 """Typed client for the database service's Kafka request/reply protocol."""
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel
+from realclimate_contracts import Envelope
 from realclimate_contracts.analytics import (
     ANALYTICS_FILTERS,
     ANALYTICS_PRICE_SERIES,
@@ -43,11 +44,30 @@ from app.messaging.exceptions import (
     RequestTimeoutError,
     RetryableMessageError,
 )
-from app.messaging.kafka import KafkaBus
 
 # Prefix of the error the database service returns when PostgreSQL fails.
 DATABASE_UNAVAILABLE = "DB_BACKEND_UNAVAILABLE"
 DEFAULT_TIMEOUT_SECONDS = 30.0
+
+
+class RequestReplyBus(Protocol):
+    """Anything that can send a request and wait for its correlated reply.
+
+    ``KafkaBus`` is one implementation. ``ReplyRouter`` is another, for callers
+    that make several requests at once.
+    """
+
+    def request(
+        self,
+        request_topic: str,
+        response_topic: str,
+        command: str,
+        payload: dict,
+        *,
+        timeout: float,
+        response_group: str,
+    ) -> Envelope:
+        """Publish a request and return the matching reply."""
 
 
 class DbClient:
@@ -59,7 +79,7 @@ class DbClient:
     Kafka consumer redelivers the message that needed the answer.
 
     Args:
-        bus: Kafka bus used for the request/reply exchange.
+        bus: Kafka bus, or a reply router, used for the request/reply exchange.
         response_group: Consumer group of the answer subscription; it must be
             unique to the calling service.
         timeout: Longest wait for one answer, in seconds.
@@ -67,7 +87,7 @@ class DbClient:
 
     def __init__(
         self,
-        bus: KafkaBus,
+        bus: RequestReplyBus,
         *,
         response_group: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
