@@ -59,7 +59,7 @@ def test_the_api_can_run_without_the_page():
 def test_the_page_loads_the_charts_library_before_its_own_script():
     scripts = re.findall(r'<script src="([^"]+)"', INDEX)
 
-    assert scripts == ["vendor/chart.umd.js", "app.js"]
+    assert scripts == ["vendor/chart.umd.js", "charts.js", "app.js"]
 
 
 def test_every_element_the_script_looks_up_exists_in_the_page():
@@ -82,3 +82,32 @@ def test_every_form_field_the_script_reads_exists_in_the_page():
 def test_the_script_never_writes_catalogue_text_as_html():
     assert "innerHTML" not in SCRIPT
     assert "insertAdjacentHTML" not in SCRIPT
+
+
+REPORT = (STATIC_DIR.parent / "templates" / "report.html").read_text(encoding="utf-8")
+REPORT_SCRIPT = (STATIC_DIR / "report.js").read_text(encoding="utf-8")
+
+
+def test_the_report_loads_its_scripts_in_dependency_order():
+    scripts = re.findall(r'<script src="\$base/([^"]+)"', REPORT)
+
+    assert scripts == ["vendor/chart.umd.js", "charts.js", "report.js"]
+
+
+def test_every_element_the_report_script_looks_up_exists_in_the_report():
+    ids = set(re.findall(r'(?:byId|drawReportChart)\("([a-z][\w-]*)"', REPORT_SCRIPT))
+    page_ids = set(re.findall(r'\bid="([^"]+)"', REPORT))
+
+    assert ids
+    assert ids - page_ids == set()
+
+
+def test_the_report_stylesheet_and_scripts_are_served_to_the_browser():
+    client = make_client()
+
+    for path in ("/report.css", "/report.js", "/charts.js"):
+        assert client.get(path).status_code == 200
+
+
+def test_the_report_script_never_writes_catalogue_text_as_html():
+    assert "innerHTML" not in REPORT_SCRIPT
