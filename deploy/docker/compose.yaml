@@ -240,7 +240,9 @@ services:
 
   dashboard:
     container_name: dashboard
-    build: *app_build
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.dashboard
     command: ["python", "-m", "app.dashboard.main"]
     environment:
       <<: *common_env
