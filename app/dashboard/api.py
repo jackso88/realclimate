@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 from realclimate_contracts.analytics import (
     MAX_PRODUCTS_PER_PAGE,
@@ -31,6 +32,7 @@ from app.messaging.exceptions import (
 
 logger = logging.getLogger(__name__)
 EXCLUDED_CSV_NAME = "for_zalivka_excluded.csv"
+STATIC_DIR = Path(__file__).parent / "static"
 
 
 def encode(model: BaseModel) -> dict[str, Any]:
@@ -109,6 +111,7 @@ def create_app(
     db_client: DbClient,
     monitoring: MonitoringService,
     excluded_csv_path: Path,
+    static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
     """Build the dashboard application.
 
@@ -119,6 +122,8 @@ def create_app(
         db_client: Client of the database service.
         monitoring: Source of the monitoring report.
         excluded_csv_path: Manual-review CSV that the core worker writes.
+        static_dir: Folder with the dashboard page, served at ``/``; ``None``
+            serves the API only.
 
     Returns:
         The configured application.
@@ -216,4 +221,7 @@ def create_app(
             excluded_csv_path, media_type="text/csv", filename=EXCLUDED_CSV_NAME
         )
 
+    if static_dir is not None:
+        # Mounted last: the API routes above take precedence over the files.
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="page")
     return app

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Аналитика каталога · realclimate</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Аналитика каталога</h1>
+    <nav class="tabs" role="tablist" aria-label="Разделы">
+      <button class="tab is-active" role="tab" id="tab-analytics" data-tab="analytics" aria-selected="true" aria-controls="view-analytics">Аналитика</button>
+      <button class="tab" role="tab" id="tab-monitoring" data-tab="monitoring" aria-selected="false" aria-controls="view-monitoring">Мониторинг</button>
+    </nav>
+    <a class="button button--ghost" href="/api/exports/excluded" download>Исключённые артикулы (CSV)</a>
+  </header>
+
+  <main>
+    <section id="view-analytics" role="tabpanel" aria-labelledby="tab-analytics">
+      <form id="filters" class="panel filters" autocomplete="off">
+        <h2 class="panel__title">Фильтры</h2>
+        <div class="filters__grid">
+          <label>С даты <input type="date" name="date_from"></label>
+          <label>По дату <input type="date" name="date_to"></label>
+          <label>Период
+            <select name="granularity">
+              <option value="day">день</option>
+              <option value="week">неделя</option>
+              <option value="month">месяц</option>
+            </select>
+          </label>
+          <label>Цена от <input type="number" name="price_min" min="0" step="0.01" inputmode="decimal"></label>
+          <label>Цена до <input type="number" name="price_max" min="0" step="0.01" inputmode="decimal"></label>
+          <label class="filters__wide">Артикулы (через запятую или с новой строки)
+            <textarea name="article" rows="2" placeholder="Например: HSU-09HNK03, KFR-35GW"></textarea>
+          </label>
+          <label>Бренды <select name="brand" multiple size="5"></select></label>
+          <label>Папки каталога <select name="category" multiple size="5"></select></label>
+          <div class="filters__checks">
+            <label class="check"><input type="checkbox" name="in_stock_only"> Только в наличии</label>
+            <label class="check"><input type="checkbox" name="include_hidden"> Включая скрытые</label>
+          </div>
+        </div>
+        <div class="filters__actions">
+          <button type="submit" class="button">Применить</button>
+          <button type="reset" class="button button--ghost" id="filters-reset">Сбросить</button>
+          <span id="filters-hint" class="muted"></span>
+        </div>
+      </form>
+
+      <div id="analytics-error" class="banner banner--error" hidden></div>
+
+      <div class="cards" id="summary">
+        <div class="card"><span class="card__label">Продано, шт. (оценка)</span><strong id="sum-units">—</strong></div>
+        <div class="card"><span class="card__label">Выручка (оценка)</span><strong id="sum-revenue">—</strong></div>
+        <div class="card"><span class="card__label">Корреляция цены и продаж</span><strong id="sum-correlation">—</strong></div>
+        <div class="card"><span class="card__label">Товаров в каталоге</span><strong id="sum-products">—</strong></div>
+      </div>
+      <p class="muted note">Продажи оцениваются по уменьшению остатка между снимками каталога, поэтому это приблизительные значения.</p>
+
+      <div class="grid">
+        <article class="panel chart"><h2 class="panel__title">Продажи и выручка</h2><div class="chart__box"><canvas id="chart-sales" aria-label="График продаж и выручки" role="img"></canvas></div><p class="chart__empty muted" hidden>Нет данных для выбранных фильтров</p></article>
+        <article class="panel chart"><h2 class="panel__title">Цены</h2><div class="chart__box"><canvas id="chart-prices" aria-label="График цен" role="img"></canvas></div><p class="chart__empty muted" hidden>Нет данных для выбранных фильтров</p></article>
+        <article class="panel chart"><h2 class="panel__title">Цена и продажи по товарам</h2><div class="chart__box"><canvas id="chart-scatter" aria-label="Зависимость продаж от цены" role="img"></canvas></div><p class="chart__empty muted" hidden>Нет данных для выбранных фильтров</p></article>
+        <article class="panel chart">
+          <div class="panel__head">
+            <h2 class="panel__title">Сезонность</h2>
+            <div class="segmented" role="group" aria-label="Группировка сезонности">
+              <button type="button" class="segmented__item is-active" data-kind="month">по месяцам</button>
+              <button type="button" class="segmented__item" data-kind="weekday">по дням недели</button>
+            </div>
+          </div>
+          <div class="chart__box"><canvas id="chart-season" aria-label="Сезонность продаж" role="img"></canvas></div>
+          <p class="chart__empty muted" hidden>Нет данных для выбранных фильтров</p>
+        </article>
+      </div>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2 class="panel__title">Товары</h2>
+          <form id="products-search" class="inline-form">
+            <input type="search" name="search" placeholder="Артикул или название" aria-label="Поиск товара">
+            <button type="submit" class="button button--small">Найти</button>
+          </form>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="products-table">
+            <thead><tr><th>Артикул</th><th>Название</th><th>Бренд</th><th>Папка</th><th class="num">Цена</th><th class="num">Остаток</th><th>Обновлён</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <button type="button" class="button button--small button--ghost" id="products-prev">← Назад</button>
+          <span id="products-page" class="muted"></span>
+          <button type="button" class="button button--small button--ghost" id="products-next">Вперёд →</button>
+        </div>
+      </section>
+    </section>
+
+    <section id="view-monitoring" role="tabpanel" aria-labelledby="tab-monitoring" hidden>
+      <div id="monitoring-error" class="banner banner--error" hidden></div>
+      <div id="monitoring-listener" class="banner banner--warn" hidden>Слушатель heartbeat остановлен: состояния сервисов могут быть устаревшими.</div>
+      <section class="panel">
+        <div class="panel__head">
+          <h2 class="panel__title">Сервисы</h2>
+          <span id="monitoring-updated" class="muted"></span>
+        </div>
+        <div id="services" class="services"></div>
+      </section>
+      <section class="panel">
+        <h2 class="panel__title">Очереди (отставание consumer group)</h2>
+        <div class="table-wrap">
+          <table class="table" id="lag-table">
+            <thead><tr><th>Группа</th><th class="num">Не обработано</th><th>По топикам</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script src="vendor/chart.umd.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

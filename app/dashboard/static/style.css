@@ -1,0 +1,106 @@
+/* Brand colours live here: change the accent once and the page follows. */
+:root {
+  --accent: #0b7285;
+  --accent-soft: #e3f4f7;
+  --ink: #1d2b32;
+  --muted: #62727b;
+  --line: #d9e2e6;
+  --bg: #f3f6f8;
+  --panel: #ffffff;
+  --ok: #2b9348;
+  --warn: #e08a00;
+  --bad: #d62828;
+  --radius: 10px;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { font-size: 15px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.45; }
+h1, h2 { margin: 0; font-weight: 600; }
+.muted { color: var(--muted); }
+.note { margin: 0.25rem 0 1rem; font-size: 0.85rem; }
+
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; padding: 0.9rem 1.5rem; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.topbar h1 { font-size: 1.25rem; color: var(--accent); }
+.topbar .button { margin-left: auto; }
+.tabs { display: flex; gap: 0.25rem; }
+.tab { border: 0; background: none; padding: 0.5rem 0.9rem; border-radius: 8px; font: inherit; color: var(--muted); cursor: pointer; }
+.tab:hover { background: var(--accent-soft); }
+.tab.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+main { max-width: 1400px; margin: 0 auto; padding: 1.25rem 1.5rem 3rem; }
+[hidden] { display: none !important; }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.1rem; margin-bottom: 1rem; }
+.panel__title { font-size: 1.05rem; margin-bottom: 0.75rem; }
+.panel__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.5rem; }
+.panel__head .panel__title { margin-bottom: 0; }
+
+.filters__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem 1rem; }
+.filters__wide { grid-column: span 2; }
+.filters label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
+.filters__checks { display: flex; flex-direction: column; gap: 0.5rem; justify-content: center; }
+.filters__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 1rem; }
+.check { flex-direction: row !important; align-items: center; gap: 0.5rem !important; color: var(--ink) !important; }
+input, select, textarea { font: inherit; color: var(--ink); padding: 0.4rem 0.55rem; border: 1px solid var(--line); border-radius: 7px; background: #fff; width: 100%; }
+input[type="checkbox"] { width: auto; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+select[multiple] { padding: 0.25rem; }
+
+.button { display: inline-block; border: 1px solid var(--accent); background: var(--accent); color: #fff; padding: 0.45rem 0.95rem; border-radius: 8px; font: inherit; cursor: pointer; text-decoration: none; }
+.button:hover { filter: brightness(1.08); }
+.button:disabled { opacity: 0.5; cursor: default; filter: none; }
+.button--ghost { background: transparent; color: var(--accent); }
+.button--ghost:hover { background: var(--accent-soft); filter: none; }
+.button--small { padding: 0.25rem 0.65rem; font-size: 0.85rem; }
+
+.banner { border-radius: var(--radius); padding: 0.7rem 1rem; margin-bottom: 1rem; border: 1px solid; }
+.banner--error { background: #fdecea; border-color: #f3b4ae; color: #8a1c14; }
+.banner--warn { background: #fff4de; border-color: #f0cf8a; color: #7a4d00; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin-bottom: 0.25rem; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.card__label { color: var(--muted); font-size: 0.82rem; }
+.card strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 1rem; }
+.chart { margin-bottom: 0; }
+.chart__box { position: relative; height: 300px; }
+.chart__empty { text-align: center; padding: 3rem 0; }
+.chart.is-loading .chart__box { opacity: 0.45; }
+
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.segmented__item { border: 0; background: #fff; padding: 0.3rem 0.7rem; font: inherit; font-size: 0.85rem; cursor: pointer; color: var(--muted); }
+.segmented__item.is-active { background: var(--accent); color: #fff; }
+
+.inline-form { display: flex; gap: 0.4rem; }
+.inline-form input { width: 16rem; }
+.table-wrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.table th, .table td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.table th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table tbody tr:hover { background: #f8fbfc; }
+.tag { display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.4rem; border-radius: 6px; background: #eceff1; color: var(--muted); margin-left: 0.35rem; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 1rem; padding-top: 0.75rem; }
+
+.services { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.6rem; }
+.service { border: 1px solid var(--line); border-left-width: 5px; border-radius: 8px; padding: 0.55rem 0.8rem; background: #fff; }
+.service__name { font-weight: 600; }
+.service__state { font-size: 0.85rem; }
+.service__meta { font-size: 0.8rem; color: var(--muted); }
+.service--ok { border-left-color: var(--ok); }
+.service--stuck { border-left-color: var(--warn); }
+.service--down { border-left-color: var(--bad); }
+.service--unknown { border-left-color: #9aa7ad; }
+.service--ok .service__state { color: var(--ok); }
+.service--stuck .service__state { color: var(--warn); }
+.service--down .service__state { color: var(--bad); }
+.lag--high { color: var(--bad); font-weight: 600; }
+
+@media (max-width: 640px) {
+  .grid { grid-template-columns: 1fr; }
+  .filters__wide { grid-column: auto; }
+  .inline-form input { width: 100%; }
+  main, .topbar { padding-left: 0.8rem; padding-right: 0.8rem; }
+}
