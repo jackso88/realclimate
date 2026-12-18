@@ -1,0 +1,28 @@
+/* Print layout of the PDF report: A4 landscape, two charts per row. */
+@page { size: A4 landscape; margin: 12mm; }
+* { box-sizing: border-box; }
+html { font-size: 13px; }
+body { margin: 0; color: #1d2b32; font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; line-height: 1.4; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+h1, h2 { margin: 0; }
+h1 { font-size: 1.7rem; color: #0b7285; }
+h2 { font-size: 1.1rem; margin-bottom: 0.4rem; }
+.muted { color: #62727b; }
+.head { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 2px solid #0b7285; padding-bottom: 0.4rem; margin-bottom: 0.8rem; }
+.head p { margin: 0; }
+.filters ul { margin: 0 0 0.8rem; padding-left: 1.2rem; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; }
+.card { border: 1px solid #d9e2e6; border-radius: 6px; padding: 0.5rem 0.7rem; display: flex; flex-direction: column; break-inside: avoid; }
+.card span { color: #62727b; font-size: 0.8rem; }
+.card strong { font-size: 1.4rem; }
+.note { font-size: 0.8rem; margin: 0.3rem 0 0.8rem; }
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem 1rem; }
+figure { margin: 0; break-inside: avoid; border: 1px solid #d9e2e6; border-radius: 6px; padding: 0.4rem 0.5rem; }
+figcaption { font-weight: 700; margin-bottom: 0.3rem; }
+canvas { display: block; width: 500px; height: 290px; }
+.empty { color: #62727b; text-align: center; padding: 6rem 0; margin: 0; }
+.top { margin-top: 1rem; break-inside: avoid; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid #d9e2e6; }
+th { color: #62727b; }
+.num { text-align: right; }
+[hidden] { display: none !important; }
