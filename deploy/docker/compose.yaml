@@ -247,14 +247,14 @@ services:
     environment:
       <<: *common_env
       EXCLUDED_CSV_PATH: /app/storage/outputs/for_zalivka_excluded.csv
-      DASHBOARD_PORT: "6666"
+      DASHBOARD_PORT: "8090"
       REPORTS_DIR: /app/storage/reports
       # The same thresholds as the health monitor, so states match its alerts.
       HEALTH_HEARTBEAT_TIMEOUT_SECONDS: ${HEALTH_HEARTBEAT_TIMEOUT_SECONDS:-120}
       HEALTH_MAX_BUSY_SECONDS: ${HEALTH_MAX_BUSY_SECONDS:-5400}
       HEALTH_MAX_BUSY_OVERRIDES: ${HEALTH_MAX_BUSY_OVERRIDES:-}
     ports:
-      - "6666:6666"
+      - "8090:8090"
     volumes:
       - *kafka_ca_volume
       - ../../storage/outputs:/app/storage/outputs:ro
