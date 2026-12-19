@@ -54,7 +54,7 @@ class HeartbeatBoard:
         self.max_busy_seconds = max_busy_seconds
         self.busy_limits = busy_limits or {}
         self._clock = clock
-        self._beats: dict[str, tuple[float, float]] = {}
+        self._beats: dict[str, tuple[float, float, float | None, float | None]] = {}
         self._lock = Lock()
 
     def record(self, message: Envelope) -> bool:
@@ -81,12 +81,31 @@ class HeartbeatBoard:
             busy = 0.0
         elif not math.isfinite(busy) or busy < 0:
             busy = 0.0
+        cpu = self._reported_load(message.payload.get("cpu_percent"))
+        memory = self._reported_load(message.payload.get("memory_mb"))
         with self._lock:
             previous = self._beats.get(service)
             if previous is not None and sent_at <= previous[0]:
                 return False
-            self._beats[service] = (float(sent_at), float(busy))
+            self._beats[service] = (float(sent_at), float(busy), cpu, memory)
         return True
+
+    @staticmethod
+    def _reported_load(value: object) -> float | None:
+        """Read an optional load figure; anything invalid counts as unknown.
+
+        Args:
+            value: The raw payload value.
+
+        Returns:
+            The figure as a float, or ``None`` when it is missing, not a
+            finite non-negative number, or a boolean.
+        """
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value) or value < 0:
+            return None
+        return float(value)
 
     def snapshot(self) -> list[ServiceStatus]:
         """Describe every monitored service as of now.
@@ -108,7 +127,7 @@ class HeartbeatBoard:
                     )
                 )
                 continue
-            sent_at, busy = beat
+            sent_at, busy, cpu, memory = beat
             age = max(0.0, now - sent_at)
             if age > self.timeout_seconds:
                 state = "down"
@@ -123,6 +142,9 @@ class HeartbeatBoard:
                     age_seconds=round(age, 1),
                     busy_seconds=busy,
                     busy_limit_seconds=limit,
+                    # A dead service's last figures would only mislead.
+                    cpu_percent=None if state == "down" else cpu,
+                    memory_mb=None if state == "down" else memory,
                 )
             )
         return statuses
