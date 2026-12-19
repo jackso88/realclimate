@@ -296,11 +296,16 @@ function serviceCard(service) {
   if (service.busy_seconds > 0) {
     meta.push(`занят ${formatDuration(service.busy_seconds)} (предел ${formatDuration(service.busy_limit_seconds)})`);
   }
-  return el("div", { className: `service service--${service.state}` }, [
+  const load = [];
+  if (service.cpu_percent !== null) load.push(`CPU ${formatNumber(service.cpu_percent)} %`);
+  if (service.memory_mb !== null) load.push(`память ${formatNumber(service.memory_mb)} МБ`);
+  const card = el("div", { className: `service service--${service.state}` }, [
     el("div", { className: "service__name", text: service.service }),
     el("div", { className: "service__state", text: STATE_LABELS[service.state] || service.state }),
     el("div", { className: "service__meta", text: meta.join(" · ") || "сигналов ещё не было" }),
   ]);
+  if (load.length) card.append(el("div", { className: "service__load", text: load.join(" · ") }));
+  return card;
 }
 
 function lagRow(group) {

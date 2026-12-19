@@ -90,6 +90,7 @@ select[multiple] { padding: 0.25rem; }
 .service__name { font-weight: 600; }
 .service__state { font-size: 0.85rem; }
 .service__meta { font-size: 0.8rem; color: var(--muted); }
+.service__load { font-size: 0.8rem; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
 .service--ok { border-left-color: var(--ok); }
 .service--stuck { border-left-color: var(--warn); }
 .service--down { border-left-color: var(--bad); }
