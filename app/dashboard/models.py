@@ -76,7 +76,7 @@ class DashboardSettings(BaseModel):
         min_length=1,
     )
     host: str = Field(default="0.0.0.0", validation_alias="DASHBOARD_HOST")
-    port: int = Field(default=6666, validation_alias="DASHBOARD_PORT", ge=1, le=65535)
+    port: int = Field(default=8090, validation_alias="DASHBOARD_PORT", ge=1, le=65535)
     excluded_csv_path: Path = Field(
         default=Path("/app/storage/outputs/for_zalivka_excluded.csv"),
         validation_alias="EXCLUDED_CSV_PATH",
@@ -172,6 +172,11 @@ class ServiceStatus(BaseModel):
         busy_seconds: How long the service said it has been busy with one
             message; 0 while idle.
         busy_limit_seconds: The busy time after which the service is stuck.
+        cpu_percent: Share of one CPU core the service process used between
+            its last two heartbeats (above 100 with several busy threads), or
+            ``None`` when unknown or the service is down.
+        memory_mb: Resident memory of the service process in megabytes, or
+            ``None`` when unknown or the service is down.
     """
 
     service: str
@@ -179,6 +184,8 @@ class ServiceStatus(BaseModel):
     age_seconds: float | None = None
     busy_seconds: float = 0.0
     busy_limit_seconds: int
+    cpu_percent: float | None = None
+    memory_mb: float | None = None
 
 
 class GroupLag(BaseModel):
