@@ -13,6 +13,8 @@
       <button class="tab is-active" role="tab" id="tab-analytics" data-tab="analytics" aria-selected="true" aria-controls="view-analytics">Аналитика</button>
       <button class="tab" role="tab" id="tab-monitoring" data-tab="monitoring" aria-selected="false" aria-controls="view-monitoring">Мониторинг</button>
     </nav>
+    <span id="export-status" class="muted export-status" role="status"></span>
+    <button type="button" class="button" id="export-pdf">Скачать PDF</button>
     <a class="button button--ghost" href="/api/exports/excluded" download>Исключённые артикулы (CSV)</a>
   </header>
 
@@ -121,6 +123,7 @@
   </main>
 
   <script src="vendor/chart.umd.js"></script>
+  <script src="charts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

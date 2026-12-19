@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Отчёт по аналитике каталога</title>
+  <link rel="stylesheet" href="$base/report.css">
+</head>
+<body>
+  <header class="head">
+    <h1>Аналитика каталога</h1>
+    <p id="generated" class="muted"></p>
+  </header>
+  <section class="filters"><h2>Выбор данных</h2><ul id="filters"></ul></section>
+  <section class="cards">
+    <div class="card"><span>Продано, шт. (оценка)</span><strong id="sum-units">—</strong></div>
+    <div class="card"><span>Выручка (оценка)</span><strong id="sum-revenue">—</strong></div>
+    <div class="card"><span>Корреляция цены и продаж</span><strong id="sum-correlation">—</strong></div>
+    <div class="card"><span>Товаров в каталоге</span><strong id="sum-products">—</strong></div>
+  </section>
+  <p class="muted note">Продажи оцениваются по уменьшению остатка между снимками каталога, поэтому это приблизительные значения.</p>
+  <section class="charts">
+    <figure><figcaption>Продажи и выручка</figcaption><canvas id="chart-sales" width="500" height="290"></canvas><p class="empty" hidden>Нет данных</p></figure>
+    <figure><figcaption>Цены</figcaption><canvas id="chart-prices" width="500" height="290"></canvas><p class="empty" hidden>Нет данных</p></figure>
+    <figure><figcaption>Цена и продажи по товарам</figcaption><canvas id="chart-scatter" width="500" height="290"></canvas><p class="empty" hidden>Нет данных</p></figure>
+    <figure><figcaption>Сезонность по месяцам</figcaption><canvas id="chart-season-month" width="500" height="290"></canvas><p class="empty" hidden>Нет данных</p></figure>
+    <figure><figcaption>Сезонность по дням недели</figcaption><canvas id="chart-season-weekday" width="500" height="290"></canvas><p class="empty" hidden>Нет данных</p></figure>
+  </section>
+  <section class="top">
+    <h2>Лидеры продаж</h2>
+    <table id="top-table">
+      <thead><tr><th>Артикул</th><th>Название</th><th class="num">Средняя цена</th><th class="num">Продано, шт.</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="top-empty" class="empty" hidden>Нет данных</p>
+  </section>
+  <script type="application/json" id="report-data">$data</script>
+  <script src="$base/vendor/chart.umd.js"></script>
+  <script src="$base/charts.js"></script>
+  <script src="$base/report.js"></script>
+</body>
+</html>

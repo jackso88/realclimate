@@ -248,6 +248,7 @@ services:
       <<: *common_env
       EXCLUDED_CSV_PATH: /app/storage/outputs/for_zalivka_excluded.csv
       DASHBOARD_PORT: "6666"
+      REPORTS_DIR: /app/storage/reports
       # The same thresholds as the health monitor, so states match its alerts.
       HEALTH_HEARTBEAT_TIMEOUT_SECONDS: ${HEALTH_HEARTBEAT_TIMEOUT_SECONDS:-120}
       HEALTH_MAX_BUSY_SECONDS: ${HEALTH_MAX_BUSY_SECONDS:-5400}
@@ -257,6 +258,7 @@ services:
     volumes:
       - *kafka_ca_volume
       - ../../storage/outputs:/app/storage/outputs:ro
+      - ../../storage/reports:/app/storage/reports
     depends_on:
       kafka_init: {condition: service_completed_successfully}
       db_service: {condition: service_started}

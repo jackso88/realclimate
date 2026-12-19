@@ -34,6 +34,10 @@ class DashboardSettings(BaseModel):
         lag_groups: Consumer groups whose lag is reported.
         lag_cache_seconds: How long one lag reading is reused.
         db_timeout_seconds: Longest wait for the database service's answer.
+        reports_dir: Folder where PDF reports are kept; they are never deleted
+            automatically.
+        chromium_binary: Chromium executable used to print reports.
+        pdf_timeout_seconds: Longest time one PDF may take to render.
     """
 
     model_config = ConfigDict(
@@ -99,6 +103,15 @@ class DashboardSettings(BaseModel):
     )
     db_timeout_seconds: PositiveInt = Field(
         default=30, validation_alias="DASHBOARD_DB_TIMEOUT_SECONDS"
+    )
+    reports_dir: Path = Field(
+        default=Path("/app/storage/reports"), validation_alias="REPORTS_DIR"
+    )
+    chromium_binary: str = Field(
+        default="chromium", validation_alias="CHROMIUM_BINARY", min_length=1
+    )
+    pdf_timeout_seconds: PositiveInt = Field(
+        default=60, validation_alias="DASHBOARD_PDF_TIMEOUT_SECONDS"
     )
 
     @field_validator("monitored_services", "lag_groups", mode="before")

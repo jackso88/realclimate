@@ -23,6 +23,9 @@ def test_defaults_match_the_compose_deployment(monkeypatch):
     )
     assert "db_service" in settings.monitored_services
     assert "db-service" in settings.lag_groups
+    assert settings.reports_dir == Path("/app/storage/reports")
+    assert settings.chromium_binary == "chromium"
+    assert settings.pdf_timeout_seconds == 60
 
 
 def test_environment_overrides_every_setting(monkeypatch):
@@ -36,6 +39,9 @@ def test_environment_overrides_every_setting(monkeypatch):
     monkeypatch.setenv("DASHBOARD_LAG_GROUPS", "core-service")
     monkeypatch.setenv("DASHBOARD_LAG_CACHE_SECONDS", "5")
     monkeypatch.setenv("DASHBOARD_DB_TIMEOUT_SECONDS", "10")
+    monkeypatch.setenv("REPORTS_DIR", "/data/reports")
+    monkeypatch.setenv("CHROMIUM_BINARY", "/usr/bin/chrome")
+    monkeypatch.setenv("DASHBOARD_PDF_TIMEOUT_SECONDS", "90")
 
     settings = load_settings()
 
@@ -49,6 +55,9 @@ def test_environment_overrides_every_setting(monkeypatch):
     assert settings.lag_groups == ("core-service",)
     assert settings.lag_cache_seconds == 5
     assert settings.db_timeout_seconds == 10
+    assert settings.reports_dir == Path("/data/reports")
+    assert settings.chromium_binary == "/usr/bin/chrome"
+    assert settings.pdf_timeout_seconds == 90
 
 
 @pytest.mark.parametrize(
@@ -56,6 +65,8 @@ def test_environment_overrides_every_setting(monkeypatch):
     [
         ("DASHBOARD_PORT", "70000"),
         ("DASHBOARD_PORT", "abc"),
+        ("DASHBOARD_PDF_TIMEOUT_SECONDS", "0"),
+        ("CHROMIUM_BINARY", ""),
         ("HEALTH_HEARTBEAT_TIMEOUT_SECONDS", "0"),
         ("HEALTH_MONITORED_SERVICES", " , "),
         ("DASHBOARD_LAG_GROUPS", ","),

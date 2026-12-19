@@ -5,7 +5,7 @@ import logging
 import uvicorn
 from realclimate_contracts.topics import DB_RESPONSES
 
-from app.dashboard.api import create_app
+from app.dashboard.api import STATIC_DIR, create_app
 from app.dashboard.config import configure_logging, load_settings
 from app.dashboard.monitoring import (
     HeartbeatBoard,
@@ -13,6 +13,8 @@ from app.dashboard.monitoring import (
     LagReader,
     MonitoringService,
 )
+from app.dashboard.pdf import PdfRenderer
+from app.dashboard.reports import ReportService
 from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
 from app.messaging.reply_router import ReplyRouter
@@ -45,7 +47,15 @@ def main() -> None:
         response_group=DB_RESPONSE_GROUP,
         timeout=settings.db_timeout_seconds,
     )
-    app = create_app(db_client, monitoring, settings.excluded_csv_path)
+    reports = ReportService(
+        db_client,
+        PdfRenderer(settings.chromium_binary, settings.pdf_timeout_seconds),
+        settings.reports_dir,
+        # The browser fetches the page's scripts from this very server.
+        f"http://127.0.0.1:{settings.port}",
+        STATIC_DIR,
+    )
+    app = create_app(db_client, monitoring, settings.excluded_csv_path, reports=reports)
 
     router.start()
     listener.start()

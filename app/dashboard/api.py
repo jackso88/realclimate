@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from realclimate_contracts.analytics import (
     MAX_PRODUCTS_PER_PAGE,
     MAX_SCATTER_POINTS,
@@ -22,7 +21,10 @@ from realclimate_contracts.analytics import (
     SeasonKind,
 )
 
+from app.dashboard.encoding import encode
+from app.dashboard.exceptions import ReportBusyError, ReportError
 from app.dashboard.monitoring import MonitoringService
+from app.dashboard.reports import ReportService
 from app.messaging.db_client import DbClient
 from app.messaging.exceptions import (
     MessagingError,
@@ -33,22 +35,6 @@ from app.messaging.exceptions import (
 logger = logging.getLogger(__name__)
 EXCLUDED_CSV_NAME = "for_zalivka_excluded.csv"
 STATIC_DIR = Path(__file__).parent / "static"
-
-
-def encode(model: BaseModel) -> dict[str, Any]:
-    """Turn a contract model into JSON-ready data with numbers for decimals.
-
-    Money and quantities are exact decimals in the contracts. The charts need
-    plain numbers, and the figures are estimates anyway, so they are sent as
-    floats instead of strings.
-
-    Args:
-        model: Answer received from the database service.
-
-    Returns:
-        A dictionary that FastAPI can serialize.
-    """
-    return jsonable_encoder(model.model_dump(), custom_encoder={Decimal: float})
 
 
 def invalid_query(error: ValidationError) -> HTTPException:
@@ -112,6 +98,7 @@ def create_app(
     monitoring: MonitoringService,
     excluded_csv_path: Path,
     static_dir: Path | None = STATIC_DIR,
+    reports: ReportService | None = None,
 ) -> FastAPI:
     """Build the dashboard application.
 
@@ -124,6 +111,8 @@ def create_app(
         excluded_csv_path: Manual-review CSV that the core worker writes.
         static_dir: Folder with the dashboard page, served at ``/``; ``None``
             serves the API only.
+        reports: Creates and stores PDF reports; without it the PDF endpoints
+            are not offered.
 
     Returns:
         The configured application.
@@ -149,6 +138,15 @@ def create_app(
     def on_messaging_error(request: Request, error: MessagingError) -> JSONResponse:
         logger.error("Messaging failed for %s: %s", request.url.path, error)
         return failure(503, "The message broker is unavailable")
+
+    @app.exception_handler(ReportBusyError)
+    def on_report_busy(request: Request, error: ReportBusyError) -> JSONResponse:
+        return failure(429, "A report is already being created, try again shortly")
+
+    @app.exception_handler(ReportError)
+    def on_report_error(request: Request, error: ReportError) -> JSONResponse:
+        logger.error("Creating a report failed: %s", error)
+        return failure(500, "The PDF report could not be created")
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -220,6 +218,27 @@ def create_app(
         return FileResponse(
             excluded_csv_path, media_type="text/csv", filename=EXCLUDED_CSV_NAME
         )
+
+    if reports is not None:
+
+        @app.post("/api/exports/pdf", status_code=201)
+        def create_pdf(selection: SliceFilter) -> dict[str, Any]:
+            """Create a PDF report for a slice and keep it on disk."""
+            report = reports.create(selection)
+            return {
+                "name": report.name,
+                "size_bytes": report.size_bytes,
+                "created_at": report.created_at.isoformat(),
+                "url": f"/api/exports/pdf/{report.name}",
+            }
+
+        @app.get("/api/exports/pdf/{name}")
+        def download_pdf(name: str) -> FileResponse:
+            """Download a stored report."""
+            path = reports.path_of(name)
+            if path is None:
+                raise HTTPException(status_code=404, detail="No such report")
+            return FileResponse(path, media_type="application/pdf", filename=name)
 
     if static_dir is not None:
         # Mounted last: the API routes above take precedence over the files.
