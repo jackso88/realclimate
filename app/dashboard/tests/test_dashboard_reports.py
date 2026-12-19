@@ -113,7 +113,7 @@ def service(tmp_path, static_dir, db, renderer):
         db,
         renderer,
         tmp_path / "reports",
-        "http://127.0.0.1:6666/",
+        "http://127.0.0.1:8090/",
         static_dir,
         clock=lambda: NOW,
     )
@@ -155,9 +155,9 @@ def test_the_page_points_the_browser_at_this_server_and_carries_the_data(
     service.create(AnalyticsFilter(granularity="week"))
 
     page = renderer.pages[0]
-    assert 'href="http://127.0.0.1:6666/report.css"' in page
+    assert 'href="http://127.0.0.1:8090/report.css"' in page
     for script in ("vendor/chart.umd.js", "charts.js", "report.js"):
-        assert f'src="http://127.0.0.1:6666/{script}"' in page
+        assert f'src="http://127.0.0.1:8090/{script}"' in page
     data = page_data(page)
     assert data["generated_at"] == "18.12.2026 09:05"
     assert data["granularity"] == "week"

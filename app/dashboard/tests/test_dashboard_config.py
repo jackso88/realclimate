@@ -14,7 +14,7 @@ def test_defaults_match_the_compose_deployment(monkeypatch):
 
     settings = load_settings()
 
-    assert settings.port == 6666
+    assert settings.port == 8090
     assert settings.host == "0.0.0.0"
     assert settings.heartbeat_timeout_seconds == 120
     assert settings.max_busy_seconds == 5400
