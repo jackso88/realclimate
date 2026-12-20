@@ -4,11 +4,7 @@ import csv
 import io
 
 from app.core.merge_current import parse_current_csv, serialize_current_csv
-from app.core.pipeline import (
-    decode_duplicate_map,
-    encode_duplicate_map,
-    process_catalogue,
-)
+from app.core.pipeline import process_catalogue
 from app.core.source_io import parse_source_csv, serialize_excluded_csv
 
 
@@ -38,13 +34,8 @@ def test_pipeline_returns_outputs_without_writing_source_or_processed_files():
     reference = b"code,model,stock,retail,dealer,unused,series,brand,type\n"
     current = "article : Артикул\n".encode("utf-8-sig")
 
-    output = process_catalogue(reference, current, duplicate_map={})
+    output = process_catalogue(reference, current)
 
     assert parse_current_csv(output.processed_csv) == (["article : Артикул"], [])
     assert output.excluded_csv.startswith(b"\xef\xbb\xbf")
     assert output.detailed_changes == []
-
-
-def test_duplicate_mapping_state_is_json_safe_and_round_trips():
-    mapping = {("TEST-CODE", "Test model", 2): "TEST-CODE-D01"}
-    assert decode_duplicate_map(encode_duplicate_map(mapping)) == mapping
