@@ -16,6 +16,7 @@ from app.core.merge_current import (
     resolve_hidden_flag_change,
 )
 from app.core.models import ExcludedRecord, ProductRecord
+from app.core.utils import REASON_DUPLICATE_ARTICLE
 
 # A minimal but representative header, using the same "key : Label"
 # shape as the real current.csv, restricted to the columns the merge
@@ -195,7 +196,7 @@ class TestMergeRecordsIntoCurrent:
         current_rows = [make_current_row("NC-1", amount="1", price="50.00")]
         record = make_record("NC-1", availability="7", retail_price=123.0)
 
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
 
         assert result.updated_articles == ["NC-1"]
         assert result.added_articles == []
@@ -208,7 +209,7 @@ class TestMergeRecordsIntoCurrent:
 
     def test_unknown_article_is_added_as_new_row(self) -> None:
         record = make_record("NC-NEW", model="Fresh")
-        result = merge_records_into_current([record], HEADER, [], {})
+        result = merge_records_into_current([record], HEADER, [])
 
         assert result.added_articles == ["NC-NEW"]
         assert result.updated_articles == []
@@ -217,94 +218,28 @@ class TestMergeRecordsIntoCurrent:
 
     def test_article_missing_from_current_csv_stays_untouched(self) -> None:
         current_rows = [make_current_row("NC-OLD")]
-        result = merge_records_into_current([], HEADER, current_rows, {})
+        result = merge_records_into_current([], HEADER, current_rows)
 
         assert result.untouched_articles == ["NC-OLD"]
         assert result.rows == current_rows
 
-    def test_stale_duplicate_code_is_renamed_via_model_match(self) -> None:
-        # Simulate: НС-1 used to be a duplicate; "-D01" was assigned to
-        # model "RAS-B". The supplier has since fixed the duplication
-        # and RAS-B now ships under a brand-new real code.
-        duplicate_map = {("НС-1", "RAS-B", 1): "НС-1-D01"}
-        current_rows = [make_current_row("НС-1-D01", amount="1", price="10.00")]
-        new_record = make_record(
-            "НС-9999", model="RAS-B", retail_price=250.0, availability="3"
-        )
-
-        result = merge_records_into_current(
-            [new_record], HEADER, current_rows, duplicate_map
-        )
-
-        assert result.renamed_articles == [("НС-1-D01", "НС-9999")]
-        assert result.added_articles == []
-        row = result.rows[0]
-        assert row["article : Артикул"] == "НС-9999"
-        assert row["price : Цена"] == "250.00"
-        assert row["amount : Количество"] == "3.0"
-        # Non-price/amount fields are still untouched by a rename.
-        assert row["name : Название"] == "Untouched name for НС-1-D01"
-
-    def test_ambiguous_rename_candidates_are_left_untouched(self) -> None:
-        # Two different assigned codes both recorded the same model —
-        # should not happen in practice, but if it does we must not
-        # guess; leave the row alone.
-        duplicate_map = {
-            ("НС-1", "RAS-B", 1): "НС-1-D01",
-            ("НС-2", "RAS-B", 1): "НС-2-D01",
-        }
-        current_rows = [make_current_row("НС-1-D01")]
-        candidate_a = make_record("НС-3333", model="RAS-B")
-        candidate_b = make_record("НС-4444", model="RAS-B")
-
-        result = merge_records_into_current(
-            [candidate_a, candidate_b], HEADER, current_rows, duplicate_map
-        )
-
-        assert result.untouched_articles == ["НС-1-D01"]
-        # Both candidates, having no home, are added as new rows.
-        assert sorted(result.added_articles) == ["НС-3333", "НС-4444"]
-
-    def test_direct_match_takes_priority_over_rename_heuristics(self) -> None:
-        # If the "-D01" code itself is still present in today's data,
-        # it's a normal update, not a rename — even if it's also in
-        # the duplicate map.
-        duplicate_map = {("НС-1", "RAS-B", 1): "НС-1-D01"}
-        current_rows = [make_current_row("НС-1-D01", amount="1", price="10.00")]
-        record = make_record(
-            "НС-1-D01", model="RAS-B", retail_price=88.0, availability="2"
-        )
-
-        result = merge_records_into_current(
-            [record], HEADER, current_rows, duplicate_map
-        )
-
-        assert result.updated_articles == ["НС-1-D01"]
-        assert result.renamed_articles == []
-
-    def test_mixed_batch_update_add_and_rename_together(self) -> None:
-        duplicate_map = {("НС-1", "RAS-B", 1): "НС-1-D01"}
+    def test_mixed_batch_update_add_and_hide_together(self) -> None:
         current_rows = [
             make_current_row("NC-KEEP", amount="1", price="10.00"),
-            make_current_row("НС-1-D01", amount="1", price="10.00"),
             make_current_row("NC-GONE"),
         ]
         records = [
             make_record("NC-KEEP", retail_price=11.0, availability="9"),  # update
-            make_record("НС-5555", model="RAS-B", retail_price=99.0),  # rename target
             make_record("NC-BRAND-NEW", model="Fresh"),  # add
         ]
 
-        result = merge_records_into_current(
-            records, HEADER, current_rows, duplicate_map
-        )
+        result = merge_records_into_current(records, HEADER, current_rows)
 
         assert result.updated_articles == ["NC-KEEP"]
-        assert result.renamed_articles == [("НС-1-D01", "НС-5555")]
         assert result.added_articles == ["NC-BRAND-NEW"]
         assert result.untouched_articles == []
         assert result.hidden_absent_articles == ["NC-GONE"]
-        assert len(result.rows) == 4
+        assert len(result.rows) == 3
 
 
 # --------------------------------------------------------------------------
@@ -317,9 +252,7 @@ class TestRemovalOfExcludedArticles:
         current_rows = [make_current_row("NC-1")]
         excluded = [make_excluded_record("NC-1")]
 
-        result = merge_records_into_current(
-            [], HEADER, current_rows, {}, excluded=excluded
-        )
+        result = merge_records_into_current([], HEADER, current_rows, excluded=excluded)
 
         assert result.removed_articles == [
             ("NC-1", "Цена не определена или равна нулю (Розница)")
@@ -331,40 +264,69 @@ class TestRemovalOfExcludedArticles:
         current_rows = [make_current_row("NC-1")]
         excluded = [make_excluded_record("NC-1", reason="Дублирование модели")]
 
-        result = merge_records_into_current(
-            [], HEADER, current_rows, {}, excluded=excluded
-        )
+        result = merge_records_into_current([], HEADER, current_rows, excluded=excluded)
 
         assert result.removed_articles == [("NC-1", "Дублирование модели")]
 
-    def test_duplicate_mapping_variant_is_also_removed(self) -> None:
-        # The excluded row's bare code is "NC-1", but current.csv
-        # actually holds the "-D01" variant that duplicate_map
-        # recorded for that exact (code, model) pair.
-        duplicate_map = {("NC-1", "RAS-B", 1): "NC-1-D01"}
-        current_rows = [make_current_row("NC-1-D01")]
-        excluded = [make_excluded_record("NC-1", model="RAS-B")]
+    def test_a_duplicated_article_is_removed_from_current_csv(self) -> None:
+        current_rows = [make_current_row("NC-1"), make_current_row("NC-2")]
+        excluded = [
+            make_excluded_record("NC-1", model="A", reason=REASON_DUPLICATE_ARTICLE),
+            make_excluded_record("NC-1", model="B", reason=REASON_DUPLICATE_ARTICLE),
+        ]
 
         result = merge_records_into_current(
-            [], HEADER, current_rows, duplicate_map, excluded=excluded
+            [make_record("NC-2")], HEADER, current_rows, excluded=excluded
         )
 
-        assert result.removed_articles == [
-            ("NC-1-D01", "Цена не определена или равна нулю (Розница)")
+        assert result.removed_articles == [("NC-1", REASON_DUPLICATE_ARTICLE)]
+        assert [row["article : Артикул"] for row in result.rows] == ["NC-2"]
+        lines = format_merge_report(result)
+        assert "Артикул NC-1 был исключен по причине Дубль артикула" in lines
+
+    def test_old_suffixed_duplicates_are_hidden_as_absent_not_removed(self) -> None:
+        # After the switch, "NC-1-D01" no longer exists in the supplier
+        # data (the bare "NC-1" is dropped as a duplicate), so the
+        # ordinary "gone from the supplier" rule hides it. Hiding only
+        # happens when the supplier data kept something at all.
+        current_rows = [
+            make_current_row("NC-1", hidden="0"),
+            make_current_row("NC-1-D01", hidden="0"),
+            make_current_row("NC-2", hidden="0"),
         ]
+        excluded = [
+            make_excluded_record("NC-1", model="A", reason=REASON_DUPLICATE_ARTICLE),
+            make_excluded_record("NC-1", model="B", reason=REASON_DUPLICATE_ARTICLE),
+        ]
+
+        result = merge_records_into_current(
+            [make_record("NC-2")],
+            HEADER,
+            current_rows,
+            excluded=excluded,
+            absent_articles=set(),
+        )
+
+        assert result.removed_articles == [("NC-1", REASON_DUPLICATE_ARTICLE)]
+        assert result.hidden_absent_articles == ["NC-1-D01"]
+        hidden = {
+            row["article : Артикул"]: row["hidden : Скрыто"] for row in result.rows
+        }
+        assert hidden == {"NC-1-D01": "1", "NC-2": "0"}
+        assert result.absent_articles == {"NC-1-D01"}
 
     def test_a_still_kept_article_sharing_the_same_bare_code_is_not_removed(
         self,
     ) -> None:
-        # NC-1's group: one model got excluded, but another model with
-        # the same original code is still kept (and bare-assigned to
-        # NC-1 itself). The live row must survive.
+        # A manually included article keeps one row while its extra row
+        # is dropped as a duplicate. The kept record wins: the live row
+        # must survive and be updated, not removed.
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         kept_record = make_record("NC-1", model="ModelKept", retail_price=100.0)
         excluded = [make_excluded_record("NC-1", model="ModelExcluded")]
 
         result = merge_records_into_current(
-            [kept_record], HEADER, current_rows, {}, excluded=excluded
+            [kept_record], HEADER, current_rows, excluded=excluded
         )
 
         assert result.removed_articles == []
@@ -375,16 +337,14 @@ class TestRemovalOfExcludedArticles:
         current_rows = [make_current_row("NC-UNRELATED")]
         excluded = [make_excluded_record("NC-1")]
 
-        result = merge_records_into_current(
-            [], HEADER, current_rows, {}, excluded=excluded
-        )
+        result = merge_records_into_current([], HEADER, current_rows, excluded=excluded)
 
         assert result.removed_articles == []
         assert result.untouched_articles == ["NC-UNRELATED"]
 
     def test_no_excluded_records_means_no_removals(self) -> None:
         current_rows = [make_current_row("NC-1")]
-        result = merge_records_into_current([], HEADER, current_rows, {})
+        result = merge_records_into_current([], HEADER, current_rows)
         assert result.removed_articles == []
         assert result.untouched_articles == ["NC-1"]
 
@@ -392,9 +352,7 @@ class TestRemovalOfExcludedArticles:
         current_rows = [make_current_row("NC-1")]
         excluded = [make_excluded_record("NC-1", reason="Дублирование модели")]
 
-        result = merge_records_into_current(
-            [], HEADER, current_rows, {}, excluded=excluded
-        )
+        result = merge_records_into_current([], HEADER, current_rows, excluded=excluded)
         lines = format_merge_report(result)
 
         assert "Артикул NC-1 был исключен по причине Дублирование модели" in lines
@@ -459,56 +417,44 @@ class TestChangeTracking:
     def test_price_change_is_recorded(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=120.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.price_changes == [("NC-1", 100.0, 120.0)]
 
     def test_unchanged_price_is_not_recorded(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=100.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.price_changes == []
 
     def test_amount_change_is_recorded(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="9", retail_price=100.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.amount_changes == [("NC-1", 5.0, 9.0)]
 
     def test_anomalous_price_change_is_flagged(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=300.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.anomalous_price_articles == ["NC-1"]
 
     def test_moderate_price_change_is_not_flagged(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=110.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.anomalous_price_articles == []
-
-    def test_rename_reports_changes_under_the_new_code(self) -> None:
-        duplicate_map = {("НС-1", "RAS-B", 1): "НС-1-D01"}
-        current_rows = [make_current_row("НС-1-D01", amount="1", price="10.00")]
-        new_record = make_record(
-            "НС-9999", model="RAS-B", retail_price=15.0, availability="2"
-        )
-        result = merge_records_into_current(
-            [new_record], HEADER, current_rows, duplicate_map
-        )
-        assert result.price_changes == [("НС-9999", 10.0, 15.0)]
-        assert result.amount_changes == [("НС-9999", 1.0, 2.0)]
 
     def test_price_dropping_to_zero_hides_and_is_recorded(self) -> None:
         current_rows = [make_current_row("NC-1", price="100.00", hidden="0")]
         record = make_record("NC-1", retail_price=0.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.hidden_changes == [("NC-1", "0", "1")]
         assert result.rows[0]["hidden : Скрыто"] == "1"
 
     def test_price_leaving_zero_unhides_and_is_recorded(self) -> None:
         current_rows = [make_current_row("NC-1", price="0.00", hidden="1")]
         record = make_record("NC-1", retail_price=75.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.hidden_changes == [("NC-1", "1", "0")]
         assert result.rows[0]["hidden : Скрыто"] == "0"
 
@@ -517,14 +463,14 @@ class TestChangeTracking:
         # hidden=1 here for some unrelated manual reason; price just
         # moves between two non-zero values and must not un-hide it.
         record = make_record("NC-1", retail_price=120.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.hidden_changes == []
         assert result.rows[0]["hidden : Скрыто"] == "1"
 
     def test_price_already_zero_staying_zero_does_not_re_record(self) -> None:
         current_rows = [make_current_row("NC-1", price="0.00", hidden="1")]
         record = make_record("NC-1", retail_price=0.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         # hidden was already "1" -> no actual change to report.
         assert result.hidden_changes == []
         assert result.rows[0]["hidden : Скрыто"] == "1"
@@ -534,14 +480,14 @@ class TestChangeTracking:
         # survive the merge (just hidden).
         current_rows = [make_current_row("NC-1", price="100.00")]
         record = make_record("NC-1", retail_price=0.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert result.updated_articles == ["NC-1"]
         assert result.removed_articles == []
         assert len(result.rows) == 1
 
     def test_brand_new_articles_produce_no_change_entries(self) -> None:
         record = make_record("NC-NEW", model="Fresh")
-        result = merge_records_into_current([record], HEADER, [], {})
+        result = merge_records_into_current([record], HEADER, [])
         assert result.price_changes == []
         assert result.amount_changes == []
         assert result.anomalous_price_articles == []
@@ -556,21 +502,21 @@ class TestFormatMergeReport:
     def test_price_change_message(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=120.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         assert "Артикул NC-1, цена изменилась с 100.00 на 120.00" in lines
 
     def test_amount_change_message(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="9", retail_price=100.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         assert "Артикул NC-1, количество изменилось с 5 на 9" in lines
 
     def test_anomaly_warning_follows_its_price_line(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=1000.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         price_idx = lines.index("Артикул NC-1, цена изменилась с 100.00 на 1000.00")
         assert (
@@ -580,14 +526,14 @@ class TestFormatMergeReport:
 
     def test_new_articles_are_listed_on_one_line(self) -> None:
         records = [make_record("NC-A", model="A"), make_record("NC-B", model="B")]
-        result = merge_records_into_current(records, HEADER, [], {})
+        result = merge_records_into_current(records, HEADER, [])
         lines = format_merge_report(result)
         assert "Были добавлены новые артикулы: \nNC-A\nNC-B" in lines
 
     def test_hidden_message_follows_its_price_line_on_hide(self) -> None:
         current_rows = [make_current_row("NC-1", price="100.00", hidden="0")]
         record = make_record("NC-1", retail_price=0.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         price_idx = lines.index("Артикул NC-1, цена изменилась с 100.00 на 0.00")
         # A drop to 0 is always a >50% move too, so the anomaly
@@ -602,7 +548,7 @@ class TestFormatMergeReport:
     def test_hidden_message_follows_its_price_line_on_unhide(self) -> None:
         current_rows = [make_current_row("NC-1", price="0.00", hidden="1")]
         record = make_record("NC-1", retail_price=75.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         price_idx = lines.index("Артикул NC-1, цена изменилась с 0.00 на 75.00")
         # A rise from 0 is always a >50% move too (no usable baseline).
@@ -618,7 +564,7 @@ class TestFormatMergeReport:
     def test_no_hidden_message_when_hidden_flag_untouched(self) -> None:
         current_rows = [make_current_row("NC-1", price="100.00", hidden="0")]
         record = make_record("NC-1", retail_price=120.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         assert not any(
             "скрыт" in line or "возвращён в продажу" in line for line in lines
@@ -627,12 +573,12 @@ class TestFormatMergeReport:
     def test_no_changes_produces_no_lines(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="100.00")]
         record = make_record("NC-1", availability="5", retail_price=100.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         assert format_merge_report(result) == []
 
     def test_unparseable_old_price_shown_as_placeholder(self) -> None:
         current_rows = [make_current_row("NC-1", amount="5", price="уточняйте")]
         record = make_record("NC-1", availability="5", retail_price=100.0)
-        result = merge_records_into_current([record], HEADER, current_rows, {})
+        result = merge_records_into_current([record], HEADER, current_rows)
         lines = format_merge_report(result)
         assert "Артикул NC-1, цена изменилась с не указана на 100.00" in lines
