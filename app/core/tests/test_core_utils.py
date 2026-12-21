@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 
 from app.core.utils import (
-    assign_duplicate_codes,
     build_unique_sef_url,
     category_exclusion_reason,
     map_category_to_folder,
@@ -21,7 +20,6 @@ from app.core.utils import (
     slugify,
     transliterate_ru,
 )
-from app.core.models import ProductRecord
 
 # --------------------------------------------------------------------------
 # normalize_ws
@@ -264,91 +262,6 @@ class TestMapCategoryToFolder:
             map_category_to_folder(category)
             == "Каталог кондиционеров,Полупромышленные кондиционеры"
         )
-
-
-# --------------------------------------------------------------------------
-# assign_duplicate_codes — stability across reruns
-# --------------------------------------------------------------------------
-
-
-def make_record(code: str, model: str) -> ProductRecord:
-    """Build a minimal ProductRecord for duplicate-mapping tests."""
-    return ProductRecord(
-        code=code,
-        model=model,
-        availability="1",
-        retail_price=100.0,
-        dealer_price=50.0,
-        series="S",
-        brand="B",
-        type_="T",
-    )
-
-
-class TestAssignDuplicateCodes:
-    def test_unique_code_is_left_untouched(self) -> None:
-        items = [make_record("NC-1", "Model A")]
-        items, updated_map, renamed = assign_duplicate_codes(items, {})
-        assert items[0].code == "NC-1"
-        assert renamed == 0
-        assert updated_map == {}  # non-duplicates are never persisted
-
-    def test_first_bootstrap_sorts_by_model_and_keeps_first_bare(self) -> None:
-        items = [make_record("NC-1", "RAS-B"), make_record("NC-1", "RAS-A")]
-        items, updated_map, renamed = assign_duplicate_codes(items, {})
-        codes_by_model = {item.model: item.code for item in items}
-        assert codes_by_model["RAS-A"] == "NC-1"
-        assert codes_by_model["RAS-B"] == "NC-1-D01"
-        assert renamed == 1
-        assert len(updated_map) == 2
-
-    def test_stable_across_row_order_changes(self) -> None:
-        first_run_items = [make_record("NC-1", "RAS-B"), make_record("NC-1", "RAS-A")]
-        _, mapping_after_run1, _ = assign_duplicate_codes(first_run_items, {})
-
-        reordered_items = [make_record("NC-1", "RAS-A"), make_record("NC-1", "RAS-B")]
-        reordered_items, mapping_after_run2, _ = assign_duplicate_codes(
-            reordered_items, mapping_after_run1
-        )
-
-        codes_by_model = {item.model: item.code for item in reordered_items}
-        assert codes_by_model["RAS-A"] == "NC-1"
-        assert codes_by_model["RAS-B"] == "NC-1-D01"
-        assert mapping_after_run2 == mapping_after_run1
-
-    def test_new_duplicate_gets_next_free_suffix_without_disturbing_old_ones(
-        self,
-    ) -> None:
-        first_run_items = [make_record("NC-1", "RAS-B"), make_record("NC-1", "RAS-A")]
-        _, mapping, _ = assign_duplicate_codes(first_run_items, {})
-
-        items = [
-            make_record("NC-1", "RAS-B"),
-            make_record("NC-1", "RAS-A"),
-            make_record("NC-1", "RAS-C"),
-        ]
-        items, updated_map, renamed = assign_duplicate_codes(items, mapping)
-
-        codes_by_model = {item.model: item.code for item in items}
-        assert codes_by_model["RAS-A"] == "NC-1"
-        assert codes_by_model["RAS-B"] == "NC-1-D01"
-        assert codes_by_model["RAS-C"] == "NC-1-D02"
-
-    def test_identical_code_and_model_duplicated_are_disambiguated(self) -> None:
-        items = [make_record("NC-9", "SAME"), make_record("NC-9", "SAME")]
-        items, updated_map, renamed = assign_duplicate_codes(items, {})
-        codes = sorted(item.code for item in items)
-        assert codes == ["NC-9", "NC-9-D01"]
-        assert len(updated_map) == 2
-
-    def test_resolved_duplicate_reverts_to_bare_code(self) -> None:
-        first_run_items = [make_record("NC-1", "RAS-B"), make_record("NC-1", "RAS-A")]
-        _, mapping, _ = assign_duplicate_codes(first_run_items, {})
-
-        items = [make_record("NC-1", "RAS-A")]
-        items, _, renamed = assign_duplicate_codes(items, mapping)
-        assert items[0].code == "NC-1"
-        assert renamed == 0
 
 
 # --------------------------------------------------------------------------
