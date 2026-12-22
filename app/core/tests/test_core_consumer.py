@@ -3,7 +3,6 @@
 from realclimate_contracts import Envelope
 from realclimate_contracts.db import AbsentArticlesState
 from realclimate_contracts.topics import (
-    CORE_DUPLICATE_MAP_STATE,
     CORE_NOTIFICATIONS,
     CORE_PROCESS_RESULTS,
     CURRENT_DOWNLOADS,
@@ -17,19 +16,16 @@ from app.messaging.payloads import decode_bytes, encode_bytes
 
 
 class FakeBus:
-    def __init__(self, state=None, absent_state=None, absent_error=None):
-        self.state = state
+    def __init__(self, absent_state=None, absent_error=None):
         self.absent_state = absent_state
         self.absent_error = absent_error
         self.published = []
 
     def read_latest(self, topic):
-        assert topic in (CORE_DUPLICATE_MAP_STATE, LEGACY_ABSENT_ARTICLES_STATE)
-        if topic == LEGACY_ABSENT_ARTICLES_STATE:
-            if self.absent_error is not None:
-                raise self.absent_error
-            return self.absent_state
-        return self.state
+        assert topic == LEGACY_ABSENT_ARTICLES_STATE
+        if self.absent_error is not None:
+            raise self.absent_error
+        return self.absent_state
 
     def publish(self, topic, message, key=None):
         self.published.append((topic, message, key))
@@ -128,7 +124,6 @@ def make_output(changes=None):
         processed_csv=b"processed",
         excluded_csv=b"excluded",
         detailed_changes=changes or [],
-        updated_duplicate_map={("code", "model", 1): "code-D01"},
     )
 
 
@@ -139,12 +134,10 @@ def test_core_waits_for_both_correlated_events_and_processes_them(
     monkeypatch.setattr(
         consumer,
         "process_catalogue",
-        lambda reference, current, duplicate_map, absent_articles: (
-            received.append((reference, current, duplicate_map))
-            or make_output(["Added"])
+        lambda reference, current, absent_articles: (
+            received.append((reference, current)) or make_output(["Added"])
         ),
     )
-    monkeypatch.setattr(consumer, "encode_duplicate_map", lambda _: {"entries": []})
     settings = CoreSettings(excluded_csv_path=tmp_path / "excluded.csv")
     bus = FakeBus()
     pending = FakePendingInputs()
@@ -157,7 +150,7 @@ def test_core_waits_for_both_correlated_events_and_processes_them(
 
     consumer.handle_process(make_current(), bus, settings, pending, db)
 
-    assert received == [(b"reference", b"current", consumer.DUPLICATE_CODE_MAP)]
+    assert received == [(b"reference", b"current")]
     assert (tmp_path / "excluded.csv").read_bytes() == b"excluded"
     result = next(
         event[1] for event in bus.published if event[0] == CORE_PROCESS_RESULTS
@@ -174,12 +167,9 @@ def test_core_processes_inputs_when_current_arrives_first(monkeypatch, tmp_path)
     monkeypatch.setattr(
         consumer,
         "process_catalogue",
-        lambda reference, current, mapping, absent: processed.append(
-            (reference, current)
-        )
+        lambda reference, current, absent: processed.append((reference, current))
         or make_output(),
     )
-    monkeypatch.setattr(consumer, "encode_duplicate_map", lambda _: {"entries": []})
     settings = CoreSettings(excluded_csv_path=tmp_path / "excluded.csv")
     bus = FakeBus()
     pending = FakePendingInputs()
@@ -197,7 +187,6 @@ def test_core_skips_uploader_and_completes_reference_without_changes(
     monkeypatch, tmp_path
 ):
     monkeypatch.setattr(consumer, "process_catalogue", lambda *_: make_output())
-    monkeypatch.setattr(consumer, "encode_duplicate_map", lambda _: {"entries": []})
     settings = CoreSettings(excluded_csv_path=tmp_path / "excluded.csv")
     bus = FakeBus()
     pending = FakePendingInputs()

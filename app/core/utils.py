@@ -4,7 +4,6 @@ Grouped into three areas:
     - cell-level parsing (``normalize_ws``, ``parse_price``, …);
     - exclusion rules (``category_exclusion_reason``,
       ``price_exclusion_reason``);
-    - duplicate-нс-код handling (``assign_duplicate_codes``);
     - slug / URL generation for new current.csv rows
       (``transliterate_ru``, ``slugify``, ``build_unique_sef_url``).
 """
@@ -12,10 +11,9 @@ Grouped into three areas:
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from typing import Optional
 
-from app.core.models import DuplicateKey, DuplicateMap, ProductRecord
+from app.core.models import ProductRecord
 
 # --------------------------------------------------------------------------
 # Cell-level cleaning helpers
@@ -204,11 +202,12 @@ def price_exclusion_reason(
 # Group ("category") -> current.csv "folder" mapping
 # --------------------------------------------------------------------------
 
-# Reasons used by the two new row-level anomalies below, exposed as
+# Reasons used by the row-level anomalies below, exposed as
 # constants so tests (and any caller) don't have to hard-code the
 # Russian text a second time.
 REASON_UNRESOLVED_GROUP = "Невозможно определить группу"
 REASON_DUPLICATE_MODEL = "Дублирование модели"
+REASON_DUPLICATE_ARTICLE = "Дубль артикула"
 
 FOLDER_MOBILE = "Каталог кондиционеров,Мобильные кондиционеры"
 FOLDER_WINDOW = "Каталог кондиционеров,Оконные кондиционеры"
@@ -284,119 +283,6 @@ def map_category_to_folder(category: str) -> Optional[str]:
         return FOLDER_SPLIT
 
     return None
-
-
-# --------------------------------------------------------------------------
-# Duplicate нс-код handling
-# --------------------------------------------------------------------------
-
-
-def assign_duplicate_codes(
-    items: list[ProductRecord], existing_map: DuplicateMap
-) -> tuple[list[ProductRecord], DuplicateMap, int]:
-    """Assign stable, unique codes to rows that share a нс-код.
-
-    Stability contract
-    -------------------
-    Every physical duplicate row is identified by
-    ``(original_code, model, occurrence)``, where ``occurrence`` is the
-    1-based index of that exact (code, model) pair among rows sharing
-    the same code, counted in the order the rows appear in ``items``
-    (i.e. the source file's row order). This disambiguates the rare
-    case of two rows with an identical code AND an identical model.
-
-    The FIRST time a given нс-код is seen as a duplicate, its rows are
-    sorted by model (a stable sort, so ties keep their original file
-    order) and assigned in that order: the first row keeps the bare
-    code, the rest get ``-D01``, ``-D02``, … This initial assignment is
-    written to ``existing_map`` (all of it, including the bare one) so
-    it never needs to be recomputed.
-
-    On every later run, any identity already present in
-    ``existing_map`` simply reuses its stored code — regardless of the
-    current row order in the source file, and regardless of whether
-    other duplicates were added or removed for that same code. Any
-    identity that is genuinely new (never recorded before) gets the
-    next free ``-D0N`` suffix for that code, appended after whatever
-    was already used.
-
-    If a нс-код that used to be duplicated becomes unique again (the
-    supplier fixed it), it is simply left as-is; old entries for it in
-    ``existing_map`` become unused but are harmless and are kept as
-    history rather than deleted.
-
-    Args:
-        items: Kept records, in source row order.
-        existing_map: Previously persisted duplicate mapping, loaded
-            from ``duplicate_mapping.py``. Not mutated in place — a
-            new dict is returned.
-
-    Returns:
-        A tuple of:
-            - the same records, with ``.code`` rewritten where needed;
-            - the updated mapping (``existing_map`` plus any new
-              entries, ready to be written back to disk);
-            - how many rows actually received a ``-D0N`` suffix.
-    """
-    updated_map: DuplicateMap = dict(existing_map)
-    renamed_count = 0
-
-    # Group row indices by their (still bare) нс-код, preserving the
-    # original source order within each group.
-    indices_by_code: dict[str, list[int]] = defaultdict(list)
-    for index, item in enumerate(items):
-        indices_by_code[item.code].append(index)
-
-    for code, indices in indices_by_code.items():
-        if len(indices) <= 1:
-            continue  # not a duplicate, nothing to do
-
-        # Compute the stable (code, model, occurrence) identity for
-        # every row in this group, in source order.
-        model_occurrence_counter: dict[str, int] = defaultdict(int)
-        identities: list[DuplicateKey] = []
-        for index in indices:
-            model = items[index].model
-            model_occurrence_counter[model] += 1
-            identities.append((code, model, model_occurrence_counter[model]))
-
-        # Bootstrap the canonical assignment for this code the first
-        # time we see it (i.e. none of its identities are mapped yet).
-        if not any(identity in updated_map for identity in identities):
-            # Deterministic order: sort by model, stable sort keeps
-            # original file order for exact ties.
-            order = sorted(range(len(indices)), key=lambda i: items[indices[i]].model)
-            for position, item_pos in enumerate(order):
-                identity = identities[item_pos]
-                if position == 0:
-                    updated_map[identity] = code  # first item keeps the bare code
-                else:
-                    updated_map[identity] = f"{code}-D{position:02d}"
-
-        # Any identity still missing (a brand-new duplicate for a code
-        # we already have partial history for) gets the next free
-        # suffix number for this code.
-        used_suffixes = {
-            int(match.group(1))
-            for value in updated_map.values()
-            if value.startswith(f"{code}-D")
-            for match in [re.match(rf"^{re.escape(code)}-D(\d+)$", value)]
-            if match
-        }
-        next_suffix = (max(used_suffixes) + 1) if used_suffixes else 1
-        for identity in identities:
-            if identity not in updated_map:
-                updated_map[identity] = f"{code}-D{next_suffix:02d}"
-                next_suffix += 1
-
-        # Apply the (now complete) mapping to the actual records.
-        for index, identity in zip(indices, identities):
-            assigned = updated_map[identity]
-            if assigned != items[index].code:
-                items[index].code = assigned
-                renamed_count += 1
-
-    return items, updated_map, renamed_count
 
 
 # --------------------------------------------------------------------------

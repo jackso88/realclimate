@@ -11,16 +11,13 @@ from pydantic import (
     Field,
 )
 
-DuplicateKey = tuple[str, str, int]
-DuplicateMap = dict[DuplicateKey, str]
-
 
 class ProductRecord(BaseModel):
     """One kept row of the catalogue, after all cleaning steps.
 
     Attributes:
-        code: нс-код, whitespace-normalized. May later be rewritten
-            with a ``-D0N`` suffix by ``assign_duplicate_codes``.
+        code: нс-код, whitespace-normalized. A нс-код that occurs more
+            than once in the supplier sheet never reaches a kept record.
         model: Product model / article name ("Модель" column).
         availability: Raw availability cell, whitespace-normalized.
             Kept as text because the source mixes numbers ("12") and
@@ -139,8 +136,6 @@ class ProcessResult(BaseModel):
     Args:
         kept: Rows that passed validation and category filtering.
         excluded: Rows saved for manual review.
-        updated_map: Updated persistent duplicate-code mapping.
-        renamed_count: Number of rows assigned a new duplicate code.
         skipped_divider_rows: Number of source section-divider rows skipped.
     """
 
@@ -148,8 +143,6 @@ class ProcessResult(BaseModel):
 
     kept: list[ProductRecord] = Field(default_factory=list)
     excluded: list[ExcludedRecord] = Field(default_factory=list)
-    updated_map: DuplicateMap = Field(default_factory=dict)
-    renamed_count: int = Field(default=0, ge=0)
     skipped_divider_rows: int = Field(default=0, ge=0)
 
 
@@ -165,20 +158,17 @@ class MergeResult(BaseModel):
             were appended as brand-new rows.
         updated_articles: Codes that already existed in current.csv
             and had only their amount/price refreshed.
-        renamed_articles: ``(old_article, new_article)`` pairs for
-            stale duplicate-mapping codes that were matched to a
-            record by model and rewritten in place (amount/price are
-            refreshed too).
         untouched_articles: Codes present in current.csv that were
             not matched to anything in this run's cleaned data (e.g.
             the product was discontinued by the supplier). Left as-is.
         removed_articles: ``(article, reason)`` pairs for current.csv
             rows that were deleted outright because that article's row
             was dropped by this run's cleaning pipeline (bad price,
-            excluded category, unresolved group, duplicate model...).
+            excluded category, unresolved group, duplicate model or
+            article...).
         price_changes: ``(article, old_price, new_price)`` for every
-            row whose price actually changed (covers both plain
-            updates and renames). ``old_price`` is ``None`` when the
+            row whose price actually changed (covers every
+            refreshed row). ``old_price`` is ``None`` when the
             previous cell couldn't be parsed as a number.
         amount_changes: ``(article, old_amount, new_amount)`` for
             every row whose amount actually changed.
@@ -206,7 +196,6 @@ class MergeResult(BaseModel):
     header: list[str] = Field(default_factory=list)
     added_articles: list[str] = Field(default_factory=list)
     updated_articles: list[str] = Field(default_factory=list)
-    renamed_articles: list[tuple[str, str]] = Field(default_factory=list)
     untouched_articles: list[str] = Field(default_factory=list)
     removed_articles: list[tuple[str, str]] = Field(default_factory=list)
     price_changes: list[tuple[str, Optional[float], float]] = Field(
@@ -227,7 +216,6 @@ class CorePipelineOutput(BaseModel):
         processed_csv: Complete CMS import CSV bytes.
         excluded_csv: Manual-review CSV bytes persisted by the core worker.
         detailed_changes: Human-readable descriptions of catalogue changes.
-        updated_duplicate_map: Duplicate mapping state for the next run.
         updated_absent_articles: Articles hidden for absence from the
             supplier catalogue, to be passed to the next run.
     """
@@ -237,7 +225,6 @@ class CorePipelineOutput(BaseModel):
     processed_csv: bytes
     excluded_csv: bytes
     detailed_changes: list[str]
-    updated_duplicate_map: DuplicateMap
     updated_absent_articles: set[str] = Field(default_factory=set)
 
 

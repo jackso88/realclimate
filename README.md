@@ -39,7 +39,7 @@ The default level is INFO; pass `logging.DEBUG` to that service's
 
 The scheduler publishes a `sync_reference` event once an hour during working
 hours. The reference downloader reads the spreadsheet and compares its SHA-256
-digest with the compacted Kafka state topic `reference.snapshot.state`. If the
+digest with the one stored in PostgreSQL by the database service. If the
 bytes changed, it publishes a separate `reference_downloaded` event to
 `downloader.reference.completed`; otherwise, the chain stops. The current
 downloader subscribes to that event, downloads the CMS export, and publishes
@@ -178,8 +178,11 @@ The scheduler runs at the start of each hour from 09:00 through 17:00 Monday to
 Friday in `Europe/Minsk`. The event chain skips current download, core
 processing, and upload when the reference bytes have not changed. Core persists
 only `storage/outputs/for_zalivka_excluded.csv`. Kafka retains event messages
-for one hour and keeps reference fingerprints and duplicate-code mappings in
-compacted state topics across container restarts. Redis stores incomplete core
+for one hour; reference fingerprints and the articles removed from the supplier
+catalogue are stored in PostgreSQL through the database service. Supplier rows
+whose article occurs more than once (compared ignoring case and extra spaces)
+are all excluded with the reason `Дубль артикула`; a manually included article
+keeps its first row. Redis stores incomplete core
 input pairs under their `correlation_id` for up to 24 hours by default, and
 removes a pair after successful processing. A completion marker with the same
 TTL makes Kafka redelivery of already completed input a no-op. Its AOF

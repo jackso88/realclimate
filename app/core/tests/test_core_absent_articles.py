@@ -58,9 +58,7 @@ class TestHidingMissingArticles:
             make_current_row("NC-2", hidden="0"),
         ]
 
-        result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, current_rows, {}
-        )
+        result = merge_records_into_current([make_record("NC-2")], HEADER, current_rows)
 
         hidden = {row[ARTICLE]: row[HIDDEN] for row in result.rows}
         assert hidden == {"NC-1": "1", "NC-2": "0"}
@@ -71,9 +69,7 @@ class TestHidingMissingArticles:
     def test_hiding_changes_nothing_but_the_hidden_flag(self) -> None:
         current_rows = [make_current_row("NC-1", amount="3", price="70.00")]
 
-        result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, current_rows, {}
-        )
+        result = merge_records_into_current([make_record("NC-2")], HEADER, current_rows)
 
         row = result.rows[0]
         assert row[HIDDEN] == "1"
@@ -84,9 +80,7 @@ class TestHidingMissingArticles:
     def test_article_hidden_for_another_reason_is_not_tracked(self) -> None:
         current_rows = [make_current_row("NC-1", hidden="1")]
 
-        result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, current_rows, {}
-        )
+        result = merge_records_into_current([make_record("NC-2")], HEADER, current_rows)
 
         assert result.hidden_absent_articles == []
         assert result.absent_articles == set()
@@ -96,7 +90,7 @@ class TestHidingMissingArticles:
         current_rows = [make_current_row("NC-1", hidden="1")]
 
         result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, current_rows, {}, absent_articles={"NC-1"}
+            [make_record("NC-2")], HEADER, current_rows, absent_articles={"NC-1"}
         )
 
         assert result.hidden_absent_articles == []
@@ -107,7 +101,7 @@ class TestHidingMissingArticles:
         current_rows = [make_current_row("NC-1", hidden="0")]
 
         result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, current_rows, {}, absent_articles={"NC-1"}
+            [make_record("NC-2")], HEADER, current_rows, absent_articles={"NC-1"}
         )
 
         assert result.hidden_absent_articles == ["NC-1"]
@@ -120,31 +114,12 @@ class TestHidingMissingArticles:
         ]
 
         result = merge_records_into_current(
-            [], HEADER, current_rows, {}, absent_articles={"NC-2"}
+            [], HEADER, current_rows, absent_articles={"NC-2"}
         )
 
         assert [row[HIDDEN] for row in result.rows] == ["0", "1"]
         assert result.hidden_absent_articles == []
         assert result.absent_articles == {"NC-2"}
-
-    def test_ambiguous_rename_candidate_is_not_hidden(self) -> None:
-        duplicate_map = {
-            ("НС-1", "RAS-B", 1): "НС-1-D01",
-            ("НС-2", "RAS-B", 1): "НС-2-D01",
-        }
-        current_rows = [make_current_row("НС-1-D01", hidden="0")]
-        records = [
-            make_record("НС-3333", model="RAS-B"),
-            make_record("НС-4444", model="RAS-B"),
-        ]
-
-        result = merge_records_into_current(
-            records, HEADER, current_rows, duplicate_map
-        )
-
-        assert result.rows[0][HIDDEN] == "0"
-        assert result.hidden_absent_articles == []
-        assert result.untouched_articles == ["НС-1-D01"]
 
     def test_article_dropped_by_cleaning_is_removed_not_hidden(self) -> None:
         current_rows = [make_current_row("NC-1", hidden="0")]
@@ -153,7 +128,6 @@ class TestHidingMissingArticles:
             [make_record("NC-2")],
             HEADER,
             current_rows,
-            {},
             excluded=[make_excluded_record("NC-1")],
             absent_articles={"NC-1"},
         )
@@ -164,7 +138,7 @@ class TestHidingMissingArticles:
 
     def test_row_deleted_from_the_cms_leaves_the_tracking_state(self) -> None:
         result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, [], {}, absent_articles={"NC-GONE"}
+            [make_record("NC-2")], HEADER, [], absent_articles={"NC-GONE"}
         )
 
         assert result.absent_articles == set()
@@ -194,7 +168,6 @@ class TestReappearedArticles:
             [make_record("NC-1", retail_price=50.0)],
             HEADER,
             current_rows,
-            {},
             absent_articles={"NC-1"},
         )
 
@@ -211,7 +184,6 @@ class TestReappearedArticles:
             [make_record("NC-1", retail_price=50.0)],
             HEADER,
             current_rows,
-            {},
             absent_articles={"NC-1"},
         )
 
@@ -222,7 +194,7 @@ class TestReappearedArticles:
         current_rows = [make_current_row("NC-1", price="50.00", hidden="1")]
 
         result = merge_records_into_current(
-            [make_record("NC-1", retail_price=60.0)], HEADER, current_rows, {}
+            [make_record("NC-1", retail_price=60.0)], HEADER, current_rows
         )
 
         assert result.rows[0][HIDDEN] == "1"
@@ -235,30 +207,12 @@ class TestReappearedArticles:
             [make_record("NC-1", retail_price=0.0)],
             HEADER,
             current_rows,
-            {},
             absent_articles={"NC-1"},
         )
 
         assert result.rows[0][HIDDEN] == "1"
         assert result.reappeared_articles == ["NC-1"]
         assert result.absent_articles == set()
-
-    def test_renamed_returning_article_uses_its_new_code(self) -> None:
-        duplicate_map = {("НС-1", "RAS-B", 1): "НС-1-D01"}
-        current_rows = [make_current_row("НС-1-D01", price="10.00", hidden="1")]
-        record = make_record("НС-9999", model="RAS-B", retail_price=250.0)
-
-        result = merge_records_into_current(
-            [record],
-            HEADER,
-            current_rows,
-            duplicate_map,
-            absent_articles={"НС-1-D01"},
-        )
-
-        assert result.rows[0][HIDDEN] == "0"
-        assert result.reappeared_articles == ["НС-9999"]
-        assert result.absent_articles == {"НС-9999"}
 
 
 # --------------------------------------------------------------------------
@@ -269,7 +223,7 @@ class TestReappearedArticles:
 class TestReport:
     def test_hide_message_names_the_reason(self) -> None:
         result = merge_records_into_current(
-            [make_record("NC-2")], HEADER, [make_current_row("NC-1")], {}
+            [make_record("NC-2")], HEADER, [make_current_row("NC-1")]
         )
 
         lines = format_merge_report(result)
@@ -284,7 +238,6 @@ class TestReport:
             [make_record("NC-1", retail_price=50.0)],
             HEADER,
             current_rows,
-            {},
             absent_articles={"NC-1"},
         )
 
@@ -301,7 +254,7 @@ class TestReport:
         record = make_record("NC-2", availability="5", retail_price=100.0)
 
         result = merge_records_into_current(
-            [record], HEADER, current_rows, {}, absent_articles={"NC-1"}
+            [record], HEADER, current_rows, absent_articles={"NC-1"}
         )
 
         assert format_merge_report(result) == []
@@ -331,9 +284,9 @@ def run_pipeline(monkeypatch, kept_codes, current, absent):
     monkeypatch.setattr(
         pipeline,
         "process_rows",
-        lambda rows, mapping: ProcessResult(kept=kept, updated_map=mapping),
+        lambda rows: ProcessResult(kept=kept),
     )
-    return process_catalogue(REFERENCE, current, {}, absent)
+    return process_catalogue(REFERENCE, current, absent)
 
 
 def hidden_flags(processed_csv):
@@ -393,9 +346,7 @@ def run_core(monkeypatch, tmp_path, bus, db, output=None):
     monkeypatch.setattr(
         consumer,
         "process_catalogue",
-        lambda reference, current, duplicate_map, absent: (
-            received.append(absent) or result
-        ),
+        lambda reference, current, absent: (received.append(absent) or result),
     )
     settings = CoreSettings(excluded_csv_path=tmp_path / "excluded.csv")
     pending = FakePendingInputs()

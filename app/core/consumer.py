@@ -7,7 +7,6 @@ from uuid import uuid4
 from confluent_kafka import KafkaError, KafkaException
 from realclimate_contracts import Envelope
 from realclimate_contracts.topics import (
-    CORE_DUPLICATE_MAP_STATE,
     CORE_NOTIFICATIONS,
     CORE_PROCESS_RESULTS,
     CURRENT_DOWNLOADS,
@@ -15,14 +14,11 @@ from realclimate_contracts.topics import (
     REFERENCE_PIPELINE_COMPLETED,
 )
 from app.core.config import configure_logging, load_settings
-from app.core.duplicate_mapping import DUPLICATE_CODE_MAP
 from app.core.models import CoreSettings
 from app.core.pending_inputs import RedisPendingInputsStore
 from app.core.redis_client import RedisClient, RedisCommandError
 from app.core.pipeline import (
     decode_absent_articles,
-    decode_duplicate_map,
-    encode_duplicate_map,
     process_catalogue,
 )
 from app.messaging.db_client import DbClient
@@ -105,7 +101,7 @@ def handle_process(
 
     Args:
         message: Reference or current downloader completion event.
-        bus: Kafka bus for duplicate state, results, and notifications.
+        bus: Kafka bus for the legacy-state import, results, and notifications.
         settings: Validated core configuration loaded once at worker startup.
         pending_inputs: Redis-backed storage for incomplete downloader pairs.
         db_client: Client of the database service, which keeps the articles
@@ -160,28 +156,12 @@ def handle_process(
         reference_csv, current_csv, reference_sha256 = pending_inputs.get_pair(
             correlation_id
         )
-        latest_state = bus.read_latest(CORE_DUPLICATE_MAP_STATE)
-        duplicate_map = (
-            decode_duplicate_map(latest_state.payload)
-            if latest_state
-            else dict(DUPLICATE_CODE_MAP)
-        )
         absent_articles = load_absent_articles(bus, db_client)
-        output = process_catalogue(
-            reference_csv, current_csv, duplicate_map, absent_articles
-        )
+        output = process_catalogue(reference_csv, current_csv, absent_articles)
 
         excluded_path = settings.excluded_csv_path
         excluded_path.parent.mkdir(parents=True, exist_ok=True)
         excluded_path.write_bytes(output.excluded_csv)
-        bus.publish(
-            CORE_DUPLICATE_MAP_STATE,
-            Envelope.create(
-                "duplicate_map_state",
-                encode_duplicate_map(output.updated_duplicate_map),
-            ),
-            key="duplicate-map",
-        )
         db_client.replace_absent_articles(output.updated_absent_articles)
 
         changes = output.detailed_changes

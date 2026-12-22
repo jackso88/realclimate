@@ -3,14 +3,9 @@
 Column mapping (see docstrings below for the exact rules):
     - an article already present in current.csv -> only "amount" and
       "price" are refreshed, every other column is left untouched;
-    - an article that used to be an artificial duplicate code
-      (``НС-xxxxx-D0N``) and is missing from today's data -> resolved
-      by looking up its ``Модель`` in ``duplicate_mapping`` and
-      matching that model against today's records, then the article
-      itself is renamed in place;
     - an article whose row was dropped by the cleaning pipeline this
       run (bad price, excluded category, unresolved group, duplicate
-      model, ...) -> removed from current.csv entirely;
+      model or article, ...) -> removed from current.csv entirely;
     - an article missing from the supplier catalogue altogether (not
       matched to anything and not dropped by cleaning) -> kept but
       hidden (``hidden = 1``) and remembered in ``absent_articles``;
@@ -23,12 +18,11 @@ from __future__ import annotations
 
 import csv
 import io
-from collections import defaultdict
 from typing import Optional
 
 from app.core.exceptions import CurrentCatalogError
 from app.core.utils import build_unique_sef_url, parse_amount, parse_price
-from app.core.models import DuplicateMap, ExcludedRecord, MergeResult, ProductRecord
+from app.core.models import ExcludedRecord, MergeResult, ProductRecord
 
 CSV_DELIMITER = ";"
 CSV_ENCODING = "utf-8-sig"  # BOM so Excel detects UTF-8/Cyrillic correctly
@@ -316,37 +310,20 @@ def _apply_amount_and_price(
     return price_change, amount_change, hidden_change
 
 
-def _build_removal_reasons(
-    excluded: list[ExcludedRecord], duplicate_map: DuplicateMap
-) -> dict[str, str]:
-    """Map every current.csv article that a dropped row could still
-    correspond to, onto the reason it was dropped.
-
-    A row excluded this run is identified by its bare нс-код — but if
-    that код used to be part of a duplicate group, its current.csv
-    article might actually be a suffixed code such as ``NC-1-D01``
-    that ``assign_duplicate_codes`` produced on an earlier run. We
-    reverse-search ``duplicate_map`` for entries recorded under the
-    same original code AND the same model to also catch that case —
-    the exact same technique used to resolve renames.
+def _build_removal_reasons(excluded: list[ExcludedRecord]) -> dict[str, str]:
+    """Map every article that the cleaning pipeline dropped onto its reason.
 
     Args:
         excluded: Every row the cleaning pipeline dropped this run.
-        duplicate_map: The persisted duplicate-code mapping.
 
     Returns:
-        ``{candidate_article: reason}``. When two excluded rows would
-        map to the same candidate article (shouldn't normally happen),
-        the first one wins.
+        ``{article: reason}``. When two excluded rows carry the same article
+        (a duplicated article, or one also excluded for another reason), the
+        first one wins.
     """
     reasons: dict[str, str] = {}
     for record in excluded:
-        candidates = {record.code}
-        for (orig_code, model, _occurrence), assigned_code in duplicate_map.items():
-            if orig_code == record.code and model == record.model:
-                candidates.add(assigned_code)
-        for candidate in candidates:
-            reasons.setdefault(candidate, record.reason)
+        reasons.setdefault(record.code, record.reason)
     return reasons
 
 
@@ -400,7 +377,6 @@ def merge_records_into_current(
     records: list[ProductRecord],
     header: list[str],
     current_rows: list[dict[str, str]],
-    duplicate_map: DuplicateMap,
     excluded: Optional[list[ExcludedRecord]] = None,
     absent_articles: Optional[set[str]] = None,
 ) -> MergeResult:
@@ -412,31 +388,21 @@ def merge_records_into_current(
         2. Its article was dropped by the cleaning pipeline this run
            (see ``excluded``) -> the row is removed from current.csv
            entirely.
-        3. Its article holds an artificial duplicate code (from
-           ``duplicate_map``) whose recorded model matches some kept
-           record's model, and that old article isn't claimed by
-           anything else -> treat this as the same physical product
-           having been renamed; rewrite the row's article (and
-           refresh amount/price).
-        4. Otherwise -> the product has disappeared from the supplier
+        3. Otherwise -> the product has disappeared from the supplier
            catalogue. A visible row is hidden (``hidden = 1``) and its
-           article is remembered; a row that is already hidden, or an
-           ambiguous rename, is left as-is.
-    Every kept record not claimed by an update or a rename is then
-    appended as a brand-new row.
+           article is remembered; a row that is already hidden is left
+           as-is.
+    Every kept record not claimed by an update is then appended as a
+    brand-new row.
 
     Args:
         records: This run's cleaned, kept catalogue.
         header: current.csv's column header (used to build brand-new
             rows and to resolve short keys like ``"price"``).
         current_rows: current.csv's existing data rows.
-        duplicate_map: The persisted duplicate-нс-код mapping — used
-            to explain *why* an old article might have gone missing
-            (a model-based rename or removal is only attempted for
-            codes it recognises).
         excluded: Rows the cleaning pipeline dropped this run (bad
             price, excluded category, unresolved group, duplicate
-            model, ...). If any of them already has a row in
+            model or article, ...). If any of them already has a row in
             current.csv, that row is removed. Defaults to none.
         absent_articles: Articles hidden by an earlier run because the
             supplier catalogue no longer listed them. Such an article is
@@ -450,7 +416,7 @@ def merge_records_into_current(
     article_header = header_by_short_key["article"]
 
     records_by_code: dict[str, ProductRecord] = {r.code: r for r in records}
-    removal_reason_by_article = _build_removal_reasons(excluded or [], duplicate_map)
+    removal_reason_by_article = _build_removal_reasons(excluded or [])
     claimed_codes: set[str] = set()
     hidden_header = header_by_short_key.get("hidden")
     previously_absent = set(absent_articles or ())
@@ -463,13 +429,6 @@ def merge_records_into_current(
         row.get(header_by_short_key.get("sef_url", ""), "") for row in current_rows
     }
     existing_sef_urls.discard("")
-
-    # Reverse lookup: assigned code (bare or "-D0N") -> the model(s)
-    # duplicate_map recorded for it, so a vanished artificial article
-    # can be traced back to "what product was this, by model".
-    model_by_assigned_code: dict[str, set[str]] = defaultdict(set)
-    for (_orig_code, model, _occurrence), assigned_code in duplicate_map.items():
-        model_by_assigned_code[assigned_code].add(model)
 
     result = MergeResult(header=header)
 
@@ -542,48 +501,18 @@ def merge_records_into_current(
             result.removed_articles.append((article, reason))
             continue
 
-        candidate_models = model_by_assigned_code.get(article)
-        matches = (
-            [
-                r
-                for r in records
-                if r.model in candidate_models and r.code not in claimed_codes
-            ]
-            if candidate_models
-            else []
-        )
-
-        if len(matches) == 1:
-            # Case 3: stale artificial duplicate code -> rename.
-            new_record = matches[0]
-            row[article_header] = new_record.code
-            price_change, amount_change, hidden_change = _apply_amount_and_price(
-                row, new_record, header_by_short_key
-            )
-            # Report changes under the NEW code — that's what this
-            # article is called from now on.
-            _record_changes(new_record.code, price_change, amount_change, hidden_change)
-            _handle_reappeared(
-                article in previously_absent, new_record.code, row, new_record
-            )
-            claimed_codes.add(new_record.code)
-            result.renamed_articles.append((article, new_record.code))
-            result.rows.append(row)
+        # Case 3: no matching record. A visible row is hidden and
+        # remembered; a row that is already hidden for another reason
+        # is left as-is.
+        newly_hidden = hide_missing and _hide_missing_row(row, hidden_header)
+        if newly_hidden:
+            tracked_absent.add(article)
+            result.hidden_absent_articles.append(article)
         else:
-            # Case 4: no matching record. A visible row is hidden and
-            # remembered; an ambiguous rename, or a row that is already
-            # hidden for another reason, is left as-is.
-            newly_hidden = (
-                hide_missing and not matches and _hide_missing_row(row, hidden_header)
-            )
-            if newly_hidden:
+            if article in previously_absent:
                 tracked_absent.add(article)
-                result.hidden_absent_articles.append(article)
-            else:
-                if article in previously_absent:
-                    tracked_absent.add(article)
-                result.untouched_articles.append(article)
-            result.rows.append(row)
+            result.untouched_articles.append(article)
+        result.rows.append(row)
 
     # --- anything left over is a brand-new article ------------------
     for record in records:
