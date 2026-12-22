@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run the unit and then the integration tests and report their joint branch
+# coverage. Extra arguments go to the integration run of pytest.
+set -eu
+cd "$(dirname "$0")/../.."
+
+# Unit tests must not see the live services of the test environment.
+env -u KAFKA_BOOTSTRAP_SERVERS -u KAFKA_SASL_USERNAME -u KAFKA_SASL_PASSWORD \
+    -u KAFKA_SSL_CA_LOCATION -u TEST_DATABASE_URL -u TEST_REDIS_URL -u TZ \
+    python -m pytest -q -p no:cacheprovider --cov=app --cov-report=
+
+python -m pytest tests/integration -v -p no:cacheprovider \
+    --cov=app --cov-append --cov-report=term-missing:skip-covered "$@"
