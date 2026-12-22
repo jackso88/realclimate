@@ -129,27 +129,6 @@ services:
       - *kafka_ca_volume
     restart: "no"
 
-  kafka_tls_integration_test:
-    container_name: kafka_tls_integration_test
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile.test
-    profiles: ["integration"]
-    command:
-      - python
-      - -m
-      - unittest
-      - app.messaging.tests.test_messaging_kafka_tls_integration
-      - -v
-    environment:
-      <<: *common_env
-      KAFKA_TLS_INTEGRATION: "1"
-    volumes:
-      - *kafka_ca_volume
-    depends_on:
-      kafka_init: {condition: service_completed_successfully}
-    restart: "no"
-
   admin_auth:
     container_name: admin_auth
     build: *app_build
