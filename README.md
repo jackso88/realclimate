@@ -5,7 +5,8 @@
 </p>
 
 Python services that download catalogue data from Google Sheets and the CMS,
-merge it in memory, and send the result back to the CMS.
+merge it in memory, and send the result back to the CMS. They also keep a
+catalogue history in PostgreSQL and show it on an analytics dashboard.
 
 ## Local setup
 
@@ -60,13 +61,39 @@ the same.
 ### Service architecture
 
 <p align="center">
-  <img src="docs/assets/service-architecture.svg" alt="RealClimate service architecture, Kafka event flow, Redis-backed rate limiter, and external APIs" width="100%">
+  <img src="docs/assets/service-architecture.svg" alt="RealClimate service architecture: Kafka event flow, database service, analytics, dashboard, backups and external APIs" width="100%">
 </p>
+
+## Database, analytics and dashboard
+
+Only `db_service` connects to PostgreSQL for application data (`db_backup` only
+dumps it). Other services send commands to `db.requests` and get answers on
+`db.responses`; the message models come from
+[realclimate-contracts](https://github.com/jackso88/realclimate-contracts).
+On every start `db_service` restores the newest backup if the database has no
+tables, applies Alembic migrations from `db/`, and then starts consuming.
+
+The `analytics` service reads `core.process.results` and stores the processed
+catalogue of each run that changed something.
+
+The `dashboard` service listens on port 8090 and shows sales and price charts,
+price against sales, seasonality, service monitoring and PDF reports, and lets
+you download `for_zalivka_excluded.csv`. Sales are estimated from drops in stock
+between snapshots. The dashboard has no authentication: do not expose it to an
+untrusted network. Kafka UI is published on port 8080; restrict it the same way.
+
+### Backups
+
+`db_backup` dumps the database every Monday at 14:00 (`Europe/Minsk`) into
+`BACKUP_HOST_DIR` (default `/mnt/disk2/backups`) and removes dumps older than
+`BACKUP_RETENTION_DAYS` (default 31). If there is no dump yet, it takes one a
+few minutes after start.
 
 ## Kafka deployment
 
 Copy `.env.example` to `.env`, fill in the CMS, Telegram, and Kafka security
-settings, and place Google credentials in
+settings, set `POSTGRES_PASSWORD` (letters and digits only) and the `EMAIL_*`
+variables, and place Google credentials in
 `app/downloader/reference/credentials/`. Generate strong random values for
 `KAFKA_SASL_PASSWORD` and `KAFKA_TLS_STORE_PASSWORD`; both values must contain
 only letters, digits, dots, underscores, and dashes. Then, from the project
@@ -80,7 +107,7 @@ Docker configuration is kept in `deploy/docker`. The Compose file uses the
 project root as its build context, so application files, `.env`, and mounted
 directories keep their existing locations. Compose passes only the variables
 each service needs; Google credentials go only to `downloader_reference`, the
-Telegram token goes to `notifications` and `health_monitor`, and CMS login
+Telegram token goes to `notifications_bot` and `health_monitor`, and CMS login
 credentials are passed only to `admin_auth`.
 The admin authentication service caches its serialized session snapshot for
 `ADMIN_AUTH_SESSION_CACHE_TTL_SECONDS` (default: 4 hours).
@@ -126,12 +153,13 @@ state and is not needed for normal certificate rotation.
 ### Service health monitoring
 
 The `health_monitor` container watches Kafka heartbeats from `admin_auth`, both
-downloaders, `core`, `uploader`, `scheduler`, `notifications_bot`, and
-`notifications_email`. Workers send a
-heartbeat every 30 seconds. A service is reported unavailable after 120 seconds
-without a heartbeat; startup and Kafka reconnection have a 180-second grace
-period. These thresholds can be changed with `HEALTH_HEARTBEAT_TIMEOUT_SECONDS`,
-`HEALTH_STARTUP_GRACE_SECONDS`, and `HEALTH_CHECK_INTERVAL_SECONDS`.
+downloaders, `core`, `uploader`, `scheduler`, `notifications_bot`,
+`notifications_email`, `rate_limiter`, `db_service`, and `analytics`. Workers
+send a heartbeat every 30 seconds. A service is reported unavailable after 120
+seconds without a heartbeat; startup and Kafka reconnection have a 180-second
+grace period. These thresholds can be changed with
+`HEALTH_HEARTBEAT_TIMEOUT_SECONDS`, `HEALTH_STARTUP_GRACE_SECONDS`, and
+`HEALTH_CHECK_INTERVAL_SECONDS`.
 
 A heartbeat comes from a background thread, so it proves the process is alive
 but not that it is working: a worker blocked on one message would keep sending
@@ -140,7 +168,7 @@ with its current message, and the monitor sends a "stuck" alert (and a follow-up
 when the worker recovers) once that time passes `HEALTH_MAX_BUSY_SECONDS`
 (default 5400). Set it above the longest expected operation. Services that
 should answer faster can get their own limit, for example
-`HEALTH_MAX_BUSY_OVERRIDES=core=600,notifications=120`; an unknown service name
+`HEALTH_MAX_BUSY_OVERRIDES=core=600,uploader=1200`; an unknown service name
 is rejected at startup.
 
 The monitor checks Kafka itself and sends outage and recovery messages directly
