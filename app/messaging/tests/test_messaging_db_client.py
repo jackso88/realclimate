@@ -5,7 +5,6 @@ from pydantic import ValidationError
 from realclimate_contracts import Envelope
 from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
-    ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
     REFERENCE_SNAPSHOT_GET,
     REFERENCE_SNAPSHOT_SET,
@@ -60,7 +59,7 @@ def make_client(bus, **kwargs):
 
 
 def test_commands_use_the_database_topics_group_and_timeout():
-    bus = FakeBus({"articles": [], "legacy_import_done": True})
+    bus = FakeBus({"articles": []})
 
     make_client(bus, timeout=12.5).get_absent_articles()
 
@@ -74,12 +73,11 @@ def test_commands_use_the_database_topics_group_and_timeout():
 
 
 def test_the_state_of_absent_articles_is_parsed():
-    bus = FakeBus({"articles": ["NC-1", "NC-2"], "legacy_import_done": False})
+    bus = FakeBus({"articles": ["NC-1", "NC-2"]})
 
     state = make_client(bus).get_absent_articles()
 
     assert state.articles == ["NC-1", "NC-2"]
-    assert state.legacy_import_done is False
 
 
 def test_replacing_absent_articles_sends_a_normalized_set():
@@ -90,16 +88,6 @@ def test_replacing_absent_articles_sends_a_normalized_set():
     (request,) = bus.requests
     assert request["command"] == ABSENT_ARTICLES_REPLACE
     assert request["payload"] == {"articles": ["NC-1", "NC-2"]}
-
-
-def test_the_legacy_import_sends_the_old_state():
-    bus = FakeBus()
-
-    make_client(bus).import_legacy_absent_articles(["NC-9"])
-
-    (request,) = bus.requests
-    assert request["command"] == ABSENT_ARTICLES_IMPORT_LEGACY
-    assert request["payload"] == {"articles": ["NC-9"]}
 
 
 def test_the_reference_digest_is_read_from_the_answer():

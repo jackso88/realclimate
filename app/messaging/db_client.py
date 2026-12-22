@@ -25,12 +25,10 @@ from realclimate_contracts.analytics import (
 )
 from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
-    ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
     CATALOG_INGEST,
     REFERENCE_SNAPSHOT_GET,
     REFERENCE_SNAPSHOT_SET,
-    AbsentArticlesImportLegacy,
     AbsentArticlesReplace,
     AbsentArticlesState,
     CatalogChunk,
@@ -137,7 +135,7 @@ class DbClient:
         """Read the articles hidden because the supplier dropped them.
 
         Returns:
-            The tracked articles and whether the legacy Kafka import is done.
+            The tracked articles.
         """
         return AbsentArticlesState.model_validate(self._call(ABSENT_ARTICLES_GET))
 
@@ -149,18 +147,6 @@ class DbClient:
         """
         self._call(
             ABSENT_ARTICLES_REPLACE, AbsentArticlesReplace(articles=list(articles))
-        )
-
-    def import_legacy_absent_articles(self, articles: Iterable[str]) -> None:
-        """Store the state read from the old Kafka topic, once.
-
-        Args:
-            articles: Articles tracked by the Kafka-based state of earlier
-                versions. The service ignores the call after the first import.
-        """
-        self._call(
-            ABSENT_ARTICLES_IMPORT_LEGACY,
-            AbsentArticlesImportLegacy(articles=list(articles)),
         )
 
     def get_reference_digest(self) -> str | None:

@@ -94,46 +94,6 @@ class KafkaBus:
                 f"Kafka did not acknowledge message for {topic}"
             )
 
-    def read_latest(self, topic: str, partition: int = 0) -> Envelope | None:
-        """Read the newest record from a compacted Kafka state topic.
-
-        Args:
-            topic: Name of the state topic to read.
-            partition: Partition number to inspect; defaults to partition zero.
-
-        Returns:
-            The last envelope in the partition, or ``None`` when it is empty.
-
-        Raises:
-            RuntimeError: If Kafka reports an error while reading the record.
-            KafkaException: If the topic or requested partition is unavailable.
-        """
-        from confluent_kafka import Consumer, TopicPartition
-
-        consumer = Consumer(
-            {
-                **self.client_configuration,
-                "group.id": f"state-reader-{uuid4()}",
-                "enable.auto.commit": False,
-                "auto.offset.reset": "latest",
-            }
-        )
-        try:
-            low, high = consumer.get_watermark_offsets(
-                TopicPartition(topic, partition), timeout=10
-            )
-            if high <= low:
-                return None
-            consumer.assign([TopicPartition(topic, partition, high - 1)])
-            message = consumer.poll(10)
-            if message is None:
-                return None
-            if message.error():
-                raise RuntimeError(message.error().str())
-            return Envelope.decode(message.value())
-        finally:
-            consumer.close()
-
     def request(
         self,
         request_topic: str,

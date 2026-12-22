@@ -21,12 +21,10 @@ from realclimate_contracts.analytics import (
 )
 from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
-    ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
     CATALOG_INGEST,
     REFERENCE_SNAPSHOT_GET,
     REFERENCE_SNAPSHOT_SET,
-    AbsentArticlesImportLegacy,
     AbsentArticlesReplace,
     AbsentArticlesState,
     CatalogChunk,
@@ -43,9 +41,7 @@ from app.db_service.database import create_session_factory
 from app.db_service.repository import (
     get_absent_articles,
     get_reference_digest,
-    import_legacy_absent_articles,
     ingest_catalog_chunk,
-    is_legacy_import_done,
     replace_absent_articles,
     set_reference_digest,
 )
@@ -58,22 +54,13 @@ DATABASE_UNAVAILABLE = "DB_BACKEND_UNAVAILABLE"
 
 
 def _get_absent_articles(session: Session, _payload: dict[str, Any]) -> dict:
-    state = AbsentArticlesState(
-        articles=get_absent_articles(session),
-        legacy_import_done=is_legacy_import_done(session),
-    )
+    state = AbsentArticlesState(articles=get_absent_articles(session))
     return state.model_dump(mode="json")
 
 
 def _replace_absent_articles(session: Session, payload: dict[str, Any]) -> dict:
     request = AbsentArticlesReplace.model_validate(payload)
     replace_absent_articles(session, request.articles)
-    return {}
-
-
-def _import_legacy_absent_articles(session: Session, payload: dict[str, Any]) -> dict:
-    request = AbsentArticlesImportLegacy.model_validate(payload)
-    import_legacy_absent_articles(session, request.articles)
     return {}
 
 
@@ -121,7 +108,6 @@ def _query(
 COMMAND_HANDLERS: dict[str, Callable[[Session, dict[str, Any]], dict]] = {
     ABSENT_ARTICLES_GET: _get_absent_articles,
     ABSENT_ARTICLES_REPLACE: _replace_absent_articles,
-    ABSENT_ARTICLES_IMPORT_LEGACY: _import_legacy_absent_articles,
     REFERENCE_SNAPSHOT_GET: _get_reference_snapshot,
     REFERENCE_SNAPSHOT_SET: _set_reference_snapshot,
     CATALOG_INGEST: _ingest_catalog,

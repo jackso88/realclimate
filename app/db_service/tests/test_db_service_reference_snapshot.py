@@ -65,16 +65,6 @@ def test_setting_the_digest_again_updates_the_same_row(session_factory):
     ]
 
 
-def test_the_digest_does_not_touch_the_legacy_import_flag(session_factory):
-    with session_factory.begin() as session:
-        repository.import_legacy_absent_articles(session, ["NC-1"])
-        repository.set_reference_digest(session, DIGEST)
-
-    with session_factory.begin() as session:
-        assert repository.is_legacy_import_done(session) is True
-        assert repository.get_reference_digest(session) == DIGEST
-
-
 def test_the_command_reports_no_digest_before_one_is_stored(session_factory):
     reply = run(session_factory, REFERENCE_SNAPSHOT_GET)
 
