@@ -55,6 +55,12 @@ addopts = [
 
 [tool.coverage.run]
 source = ["app"]
+branch = true
+# Measure the services that tests start as subprocesses, and save their data
+# when they are stopped with SIGTERM.
+patch = ["subprocess"]
+sigterm = true
+relative_files = true
 omit = ["*/tests/*", "*/test_*.py"]
 
 [tool.coverage.report]

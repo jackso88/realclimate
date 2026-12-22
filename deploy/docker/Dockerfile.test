@@ -1,18 +1,23 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    PATH=/usr/lib/postgresql/17/bin:$PATH
 
 WORKDIR /app
-# git is needed to install realclimate-contracts from its tagged release.
+# git installs realclimate-contracts from its tagged release; the PostgreSQL 17
+# client tools run the real backup script and the restore.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir poetry==2.5.1
 COPY pyproject.toml poetry.lock ./
 RUN poetry config virtualenvs.create false \
     && poetry install --with dev --no-root --no-interaction --no-ansi
 COPY app ./app
+COPY db ./db
+COPY deploy ./deploy
+COPY tests ./tests
 
-CMD ["python", "-m", "unittest", "app.messaging.tests.test_messaging_kafka_tls_integration", "-v"]
+CMD ["sh", "tests/integration/run.sh"]

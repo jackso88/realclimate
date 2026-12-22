@@ -1,0 +1,86 @@
+# Throw-away environment of the tests. It shares no names, volumes or secrets
+# with compose.yaml, and every credential below is a public dummy value.
+name: realclimate-test
+
+x-kafka-env: &kafka_env
+  KAFKA_SASL_USERNAME: test-kafka-user
+  KAFKA_SASL_PASSWORD: test-kafka-secret
+  KAFKA_TLS_STORE_PASSWORD: test-store-secret
+
+services:
+  kafka_certs:
+    image: apache/kafka:3.9.1
+    user: "0:0"
+    entrypoint: ["/bin/bash", "/opt/kafka/certs/generate-certs.sh"]
+    environment: *kafka_env
+    volumes:
+      - kafka_server_certs:/certs/server
+      - kafka_client_certs:/certs/client
+      - ./kafka/generate-certs.sh:/opt/kafka/certs/generate-certs.sh:ro
+
+  kafka:
+    image: apache/kafka:3.9.1
+    # The broker certificate and configuration expect this name.
+    hostname: kafka
+    depends_on:
+      kafka_certs: {condition: service_completed_successfully}
+    environment: *kafka_env
+    entrypoint: ["/bin/bash", "/opt/kafka/custom/broker-entrypoint.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/kafka-ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    volumes:
+      - kafka_server_certs:/run/secrets/kafka-server:ro
+      - kafka_client_certs:/run/secrets/kafka-client:ro
+      - ./kafka/broker-entrypoint.sh:/opt/kafka/custom/broker-entrypoint.sh:ro
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      # TCP, so that the temporary server of the first start does not count.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  tests:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.test
+    depends_on:
+      kafka: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SASL_USERNAME: test-kafka-user
+      KAFKA_SASL_PASSWORD: test-kafka-secret
+      KAFKA_SSL_CA_LOCATION: /run/secrets/kafka/kafka-ca.pem
+      TEST_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
+      TEST_REDIS_URL: redis://redis:6379/0
+      TZ: Europe/Minsk
+    volumes:
+      - kafka_client_certs:/run/secrets/kafka:ro
+
+# No route outside: a test cannot reach a real CMS, Google, Telegram or SMTP
+# server even by mistake. Image builds are not affected.
+networks:
+  default:
+    internal: true
+
+volumes:
+  kafka_server_certs:
+  kafka_client_certs:
