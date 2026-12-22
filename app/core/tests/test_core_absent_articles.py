@@ -1,7 +1,7 @@
 """Tests for hiding articles that vanished from the supplier catalogue.
 
 Covers the hide / un-hide life cycle in ``merge_records_into_current``, its
-report lines, the legacy state decoder, the full pipeline and the core
+report lines, the full pipeline and the core
 consumer's handling of the absent-articles state kept by the database service.
 """
 
@@ -10,11 +10,8 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 import pytest
-from confluent_kafka import KafkaError, KafkaException
 
-from realclimate_contracts import Envelope
 from app.core import consumer, pipeline
-from app.core.consumer import LEGACY_ABSENT_ARTICLES_STATE
 from app.core.merge_current import (
     format_merge_report,
     merge_records_into_current,
@@ -22,7 +19,7 @@ from app.core.merge_current import (
     serialize_current_csv,
 )
 from app.core.models import CoreSettings, ProcessResult
-from app.core.pipeline import decode_absent_articles, process_catalogue
+from app.core.pipeline import process_catalogue
 from app.core.tests.test_core_consumer import (
     FakeBus,
     FakeDbClient,
@@ -261,20 +258,6 @@ class TestReport:
 
 
 # --------------------------------------------------------------------------
-# legacy state decoder
-# --------------------------------------------------------------------------
-
-
-class TestLegacyStateDecoder:
-    def test_decodes_the_articles_list(self) -> None:
-        payload = {"articles": ["NC-1", "NC-2"]}
-        assert decode_absent_articles(payload) == {"NC-1", "NC-2"}
-
-    def test_empty_payload_decodes_to_empty_set(self) -> None:
-        assert decode_absent_articles({}) == set()
-
-
-# --------------------------------------------------------------------------
 # full pipeline
 # --------------------------------------------------------------------------
 
@@ -362,13 +345,11 @@ def test_core_passes_stored_state_to_the_pipeline_and_saves_the_result(
         update={"updated_absent_articles": {"NC-9", "NC-1"}}
     )
     db = FakeDbClient({"NC-1"})
-    bus = FakeBus()
 
-    received, _ = run_core(monkeypatch, tmp_path, bus, db, output)
+    received, _ = run_core(monkeypatch, tmp_path, FakeBus(), db, output)
 
     assert received == [{"NC-1"}]
     assert db.replaced == [{"NC-1", "NC-9"}]
-    assert all(topic != LEGACY_ABSENT_ARTICLES_STATE for topic, _, _ in bus.published)
 
 
 def test_core_starts_with_empty_absent_state_when_the_database_is_empty(
@@ -380,53 +361,6 @@ def test_core_starts_with_empty_absent_state_when_the_database_is_empty(
 
     assert received == [set()]
     assert db.replaced == [set()]
-
-
-def test_core_imports_the_legacy_kafka_state_once(monkeypatch, tmp_path):
-    legacy = Envelope.create("absent_articles_state", {"articles": ["NC-1"]})
-    db = FakeDbClient(legacy_done=False)
-
-    received, _ = run_core(monkeypatch, tmp_path, FakeBus(absent_state=legacy), db)
-
-    assert db.imported == {"NC-1"}
-    assert received == [{"NC-1"}]
-
-
-def test_core_does_not_read_the_legacy_topic_after_the_import(monkeypatch, tmp_path):
-    bus = FakeBus(absent_error=AssertionError("legacy topic must not be read"))
-    db = FakeDbClient({"NC-3"}, legacy_done=True)
-
-    received, _ = run_core(monkeypatch, tmp_path, bus, db)
-
-    assert received == [{"NC-3"}]
-    assert db.imported is None
-
-
-def test_missing_legacy_topic_means_a_fresh_installation(monkeypatch, tmp_path):
-    missing = KafkaException(KafkaError(KafkaError.UNKNOWN_TOPIC_OR_PART))
-    db = FakeDbClient(legacy_done=False)
-
-    received, _ = run_core(monkeypatch, tmp_path, FakeBus(absent_error=missing), db)
-
-    assert db.imported == set()
-    assert received == [set()]
-
-
-def test_other_kafka_failures_do_not_mark_the_import_as_done(monkeypatch, tmp_path):
-    monkeypatch.setattr(consumer, "publish_failure", Mock())
-    monkeypatch.setattr(consumer, "process_catalogue", lambda *_: make_output())
-    broken = KafkaException(KafkaError(KafkaError._TRANSPORT))
-    db = FakeDbClient(legacy_done=False)
-    settings = CoreSettings(excluded_csv_path=tmp_path / "excluded.csv")
-    pending = FakePendingInputs()
-    bus = FakeBus(absent_error=broken)
-
-    consumer.handle_process(make_reference(), bus, settings, pending, db)
-    with pytest.raises(KafkaException):
-        consumer.handle_process(make_current(), bus, settings, pending, db)
-
-    assert db.imported is None
-    assert db.legacy_done is False
 
 
 def test_database_outage_is_retryable_and_releases_the_claim(monkeypatch, tmp_path):

@@ -11,21 +11,6 @@ from app.core.models import CorePipelineOutput
 from app.core.source_io import parse_source_csv, serialize_excluded_csv
 
 
-def decode_absent_articles(payload: dict) -> set[str]:
-    """Restore the set of absent articles from a legacy Kafka payload.
-
-    The state is stored in PostgreSQL now; this decoder remains only for the
-    one-time import of the topic written by earlier versions.
-
-    Args:
-        payload: Dictionary of the form ``{"articles": [...]}``.
-
-    Returns:
-        The set of tracked article codes; empty when the payload has none.
-    """
-    return {str(article) for article in payload.get("articles", [])}
-
-
 def process_catalogue(
     reference_csv: bytes,
     current_csv: bytes,

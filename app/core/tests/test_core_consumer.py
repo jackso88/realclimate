@@ -10,22 +10,13 @@ from realclimate_contracts.topics import (
     REFERENCE_PIPELINE_COMPLETED,
 )
 from app.core import consumer
-from app.core.consumer import LEGACY_ABSENT_ARTICLES_STATE
 from app.core.models import CorePipelineOutput, CoreSettings
 from app.messaging.payloads import decode_bytes, encode_bytes
 
 
 class FakeBus:
-    def __init__(self, absent_state=None, absent_error=None):
-        self.absent_state = absent_state
-        self.absent_error = absent_error
+    def __init__(self):
         self.published = []
-
-    def read_latest(self, topic):
-        assert topic == LEGACY_ABSENT_ARTICLES_STATE
-        if self.absent_error is not None:
-            raise self.absent_error
-        return self.absent_state
 
     def publish(self, topic, message, key=None):
         self.published.append((topic, message, key))
@@ -34,21 +25,12 @@ class FakeBus:
 class FakeDbClient:
     """In-memory stand-in for the database service client."""
 
-    def __init__(self, articles=None, legacy_done=True):
+    def __init__(self, articles=None):
         self.articles = set(articles or ())
-        self.legacy_done = legacy_done
-        self.imported = None
         self.replaced = []
 
     def get_absent_articles(self):
-        return AbsentArticlesState(
-            articles=sorted(self.articles), legacy_import_done=self.legacy_done
-        )
-
-    def import_legacy_absent_articles(self, articles):
-        self.imported = set(articles)
-        self.articles = set(articles)
-        self.legacy_done = True
+        return AbsentArticlesState(articles=sorted(self.articles))
 
     def replace_absent_articles(self, articles):
         self.articles = set(articles)

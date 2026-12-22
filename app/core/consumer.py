@@ -4,7 +4,6 @@ import logging
 from functools import partial
 from uuid import uuid4
 
-from confluent_kafka import KafkaError, KafkaException
 from realclimate_contracts import Envelope
 from realclimate_contracts.topics import (
     CORE_NOTIFICATIONS,
@@ -18,7 +17,6 @@ from app.core.models import CoreSettings
 from app.core.pending_inputs import RedisPendingInputsStore
 from app.core.redis_client import RedisClient, RedisCommandError
 from app.core.pipeline import (
-    decode_absent_articles,
     process_catalogue,
 )
 from app.messaging.db_client import DbClient
@@ -29,57 +27,6 @@ from app.messaging.payloads import decode_bytes, encode_bytes
 logger = logging.getLogger(__name__)
 CORE_INPUT_TOPICS = [REFERENCE_DOWNLOADS, CURRENT_DOWNLOADS]
 DB_RESPONSE_GROUP = "core-db-responses"
-# Absent-article state lives in PostgreSQL now. This topic, written by earlier
-# versions, is read only once to import that state; it is deliberately not part
-# of the topic registry because the deployment no longer creates it.
-LEGACY_ABSENT_ARTICLES_STATE = "core.absent-articles.state"
-
-
-def read_legacy_absent_articles(bus) -> set[str]:
-    """Read the absent-article state left in Kafka by earlier versions.
-
-    Args:
-        bus: Kafka bus able to read the latest record of a state topic.
-
-    Returns:
-        The tracked article codes, or an empty set when the topic does not
-        exist (a fresh installation) or holds no record.
-
-    Raises:
-        KafkaException: If Kafka fails for any reason other than a missing topic.
-    """
-    try:
-        latest = bus.read_latest(LEGACY_ABSENT_ARTICLES_STATE)
-    except KafkaException as error:
-        reason = error.args[0] if error.args else None
-        if (
-            isinstance(reason, KafkaError)
-            and reason.code() == KafkaError.UNKNOWN_TOPIC_OR_PART
-        ):
-            return set()
-        raise
-    return decode_absent_articles(latest.payload) if latest else set()
-
-
-def load_absent_articles(bus, db_client: DbClient) -> set[str]:
-    """Load the tracked absent articles, importing the old Kafka state once.
-
-    Args:
-        bus: Kafka bus used for the one-time import of the legacy topic.
-        db_client: Client of the database service holding the current state.
-
-    Returns:
-        The set of articles currently hidden for absence.
-
-    Raises:
-        RetryableMessageError: If the database service is unavailable.
-        KafkaException: If the legacy import cannot read Kafka.
-    """
-    state = db_client.get_absent_articles()
-    if state.legacy_import_done:
-        return set(state.articles)
-    db_client.import_legacy_absent_articles(read_legacy_absent_articles(bus))
-    return set(db_client.get_absent_articles().articles)
 
 
 def handle_process(
@@ -101,7 +48,7 @@ def handle_process(
 
     Args:
         message: Reference or current downloader completion event.
-        bus: Kafka bus for the legacy-state import, results, and notifications.
+        bus: Kafka bus for results and notifications.
         settings: Validated core configuration loaded once at worker startup.
         pending_inputs: Redis-backed storage for incomplete downloader pairs.
         db_client: Client of the database service, which keeps the articles
@@ -156,7 +103,7 @@ def handle_process(
         reference_csv, current_csv, reference_sha256 = pending_inputs.get_pair(
             correlation_id
         )
-        absent_articles = load_absent_articles(bus, db_client)
+        absent_articles = set(db_client.get_absent_articles().articles)
         output = process_catalogue(reference_csv, current_csv, absent_articles)
 
         excluded_path = settings.excluded_csv_path

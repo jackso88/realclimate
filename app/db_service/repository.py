@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from app.db_service.tables import AbsentArticle, AppState, CatalogEvent, Product
 
-LEGACY_IMPORT_FLAG = "absent_articles.legacy_import_done"
 REFERENCE_DIGEST_KEY = "reference_snapshot.sha256"
 # Keeps the number of bind parameters of one DELETE well below database limits.
 DELETE_CHUNK_SIZE = 1000
@@ -51,39 +50,6 @@ def replace_absent_articles(session: Session, articles: Iterable[str]) -> None:
     session.add_all(
         AbsentArticle(article=article) for article in sorted(target - current)
     )
-
-
-def is_legacy_import_done(session: Session) -> bool:
-    """Tell whether the old Kafka state has already been imported.
-
-    Args:
-        session: Open database session.
-
-    Returns:
-        ``True`` once :func:`import_legacy_absent_articles` has applied.
-    """
-    return session.get(AppState, LEGACY_IMPORT_FLAG) is not None
-
-
-def import_legacy_absent_articles(session: Session, articles: Iterable[str]) -> bool:
-    """Store the state read from the old Kafka topic, once.
-
-    The import is idempotent: after it has been applied, repeated calls (for
-    example a redelivered Kafka request) change nothing, so a stale legacy
-    snapshot can never overwrite newer state.
-
-    Args:
-        session: Open database session; the caller commits.
-        articles: Articles tracked by the previous Kafka-based state.
-
-    Returns:
-        ``True`` if the import was applied, ``False`` if it had been done before.
-    """
-    if is_legacy_import_done(session):
-        return False
-    replace_absent_articles(session, articles)
-    session.add(AppState(key=LEGACY_IMPORT_FLAG, value="1"))
-    return True
 
 
 def get_reference_digest(session: Session) -> str | None:

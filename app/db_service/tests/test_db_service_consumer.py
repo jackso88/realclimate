@@ -6,7 +6,6 @@ from unittest.mock import Mock
 from realclimate_contracts import Envelope
 from realclimate_contracts.db import (
     ABSENT_ARTICLES_GET,
-    ABSENT_ARTICLES_IMPORT_LEGACY,
     ABSENT_ARTICLES_REPLACE,
     AbsentArticlesState,
 )
@@ -48,7 +47,6 @@ def test_get_returns_the_state_of_an_empty_database(session_factory):
     assert reply.error is None
     state = AbsentArticlesState.model_validate(reply.payload)
     assert state.articles == []
-    assert state.legacy_import_done is False
 
 
 def test_replace_then_get_round_trips_the_articles(session_factory):
@@ -59,16 +57,6 @@ def test_replace_then_get_round_trips_the_articles(session_factory):
 
     assert replaced.error is None
     assert state.articles == ["A", "B"]
-
-
-def test_import_legacy_marks_the_import_done(session_factory):
-    run(session_factory, ABSENT_ARTICLES_IMPORT_LEGACY, {"articles": ["A"]})
-    state = AbsentArticlesState.model_validate(
-        run(session_factory, ABSENT_ARTICLES_GET).payload
-    )
-
-    assert state.articles == ["A"]
-    assert state.legacy_import_done is True
 
 
 def test_an_unknown_command_is_answered_with_an_error(session_factory):

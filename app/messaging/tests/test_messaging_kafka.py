@@ -60,46 +60,6 @@ def test_publish_raises_when_broker_does_not_acknowledge(kafka_clients):
         kafka.KafkaBus("broker:9093").publish("jobs", Envelope.create("run"))
 
 
-def test_read_latest_returns_none_for_empty_partition(kafka_clients):
-    _, consumers = kafka_clients
-    bus = kafka.KafkaBus("broker:9093")
-
-    assert bus.read_latest("state") is None
-    assert consumers[0].closed
-
-
-def test_read_latest_decodes_latest_partition_record(kafka_clients):
-    _, consumers = kafka_clients
-    bus = kafka.KafkaBus("broker:9093")
-    expected = Envelope.create("state", {"ready": True})
-    consumers[0].messages.append(FakeMessage(expected.encode()))
-    consumers[0].watermarks = (0, 4)
-
-    assert bus.read_latest("state", partition=2) == expected
-    assert consumers[0].assignments == [[("state", 2, 3)]]
-    assert consumers[0].closed
-
-
-def test_read_latest_returns_none_when_partition_poll_is_empty(kafka_clients):
-    _, consumers = kafka_clients
-    consumer = consumers[0]
-    consumer.watermarks = (0, 1)
-
-    assert kafka.KafkaBus("broker:9093").read_latest("state") is None
-    assert consumer.closed
-
-
-def test_read_latest_raises_for_kafka_error(kafka_clients):
-    _, consumers = kafka_clients
-    bus = kafka.KafkaBus("broker:9093")
-    consumers[0].messages.append(FakeMessage(error=FakeError("read failed")))
-    consumers[0].watermarks = (0, 1)
-
-    with pytest.raises(RuntimeError, match="read failed"):
-        bus.read_latest("state")
-    assert consumers[0].closed
-
-
 def test_request_waits_for_matching_response_and_ignores_other_correlation(
     kafka_clients, monkeypatch
 ):
