@@ -27,6 +27,9 @@ from app.messaging.payloads import decode_bytes, encode_bytes
 logger = logging.getLogger(__name__)
 CORE_INPUT_TOPICS = [REFERENCE_DOWNLOADS, CURRENT_DOWNLOADS]
 DB_RESPONSE_GROUP = "core-db-responses"
+# One key for every result keeps the runs in one partition, so the uploader and
+# analytics cannot apply a newer run before an older one that is being retried.
+CORE_RESULTS_KEY = "catalogue"
 
 
 def handle_process(
@@ -128,7 +131,7 @@ def handle_process(
                 result_payload,
                 correlation_id=correlation_id,
             ),
-            key=correlation_id,
+            key=CORE_RESULTS_KEY,
         )
         if changes:
             bus.publish(
