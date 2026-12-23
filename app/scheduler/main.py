@@ -9,6 +9,7 @@ from apscheduler.triggers.cron import CronTrigger
 from app.scheduler.config import configure_logging, load_settings
 from app.messaging.health import HeartbeatReporter
 from app.messaging.kafka import KafkaBus
+from app.messaging.shutdown import GracefulShutdown
 from app.scheduler.producer import publish_reference_sync
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ def main() -> None:
     configured timezone. It allows one active run and coalesces missed runs.
     """
     configure_logging()
+    shutdown = GracefulShutdown().install()
     settings = load_settings()
     timezone = settings.timezone
     sync_job = partial(publish_reference_sync, settings=settings)
@@ -38,9 +40,13 @@ def main() -> None:
     heartbeat = HeartbeatReporter(bus, "scheduler")
     heartbeat.start()
     try:
-        scheduler.start()
+        shutdown.run_interruptible(scheduler.start)
     finally:
+        # Waits for a job that is running, then stops the scheduler.
+        if scheduler.running:
+            scheduler.shutdown()
         heartbeat.stop()
+        shutdown.restore()
 
 
 if __name__ == "__main__":
