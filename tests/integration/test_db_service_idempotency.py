@@ -9,7 +9,7 @@ from realclimate_contracts.db import (
 )
 from realclimate_contracts.topics import DB_REQUESTS, DB_RESPONSES
 
-from app.messaging.exceptions import RetryableMessageError
+from app.messaging.exceptions import RemoteServiceError
 from tests.integration.db_support import (
     chunk,
     events,
@@ -111,10 +111,6 @@ def test_a_late_snapshot_does_not_roll_back_price_and_stock(
     assert [e["run_id"] for e in events(url)] == ["new"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known bug: a late snapshot still overwrites name, brand and category",
-)
 def test_a_late_snapshot_does_not_roll_back_the_description(
     make_database, start_db_service, db_client
 ):
@@ -131,11 +127,6 @@ def test_a_late_snapshot_does_not_roll_back_the_description(
     assert products(url)["A-1"]["name"] == "New name"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RetryableMessageError,
-    reason="known bug: data PostgreSQL rejects is reported as an outage",
-)
 def test_data_that_postgres_rejects_is_not_retried_forever(
     make_database, start_db_service, db_client
 ):
@@ -143,6 +134,9 @@ def test_data_that_postgres_rejects_is_not_retried_forever(
     start_db_service(url)
 
     # PostgreSQL text cannot hold a NUL character, however often it is sent.
-    db_client.ingest_catalog_chunk(
-        chunk("run-1", moment(3, 2), product("A-1", name="bad\x00name"))
-    )
+    with pytest.raises(RemoteServiceError, match="rejected by the database"):
+        db_client.ingest_catalog_chunk(
+            chunk("run-1", moment(3, 2), product("A-1", name="bad\x00name"))
+        )
+
+    assert products(url) == {}
