@@ -32,7 +32,7 @@ from realclimate_contracts.db import (
     ReferenceSnapshotState,
 )
 from realclimate_contracts.topics import DB_REQUESTS
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db_service import analytics
@@ -153,6 +153,16 @@ def handle_request(
             bus,
             message,
             error=f"Invalid {message.command} payload: {location}: {problem['msg']}",
+        )
+        return
+    except DataError:
+        # The database refuses these values, so sending them again cannot help.
+        # The answer must not look like an outage, or the caller retries forever.
+        logger.exception("Database rejected the data command=%s", message.command)
+        publish_reply(
+            bus,
+            message,
+            error=f"Invalid {message.command} data: rejected by the database",
         )
         return
     except SQLAlchemyError:

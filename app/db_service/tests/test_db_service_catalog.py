@@ -175,6 +175,14 @@ def test_a_late_snapshot_cannot_roll_the_state_back(session_factory):
     assert naive(stored(session_factory).last_seen_at) == naive(DAY_3)
 
 
+def test_a_late_snapshot_cannot_roll_the_description_back(session_factory):
+    ingest(session_factory, product(name="New name"), run_id="run-2", at=DAY_3)
+
+    ingest(session_factory, product(name="Old name"), run_id="run-1", at=DAY_2)
+
+    assert stored(session_factory).name == "New name"
+
+
 def test_descriptive_attributes_are_refreshed_but_never_blanked(session_factory):
     ingest(session_factory, product(name="Old name"))
 

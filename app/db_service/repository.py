@@ -162,9 +162,9 @@ def ingest_catalog_chunk(session: Session, chunk: CatalogChunk) -> int:
             )
             continue
 
-        _refresh_attributes(row, product)
         if chunk.observed_at < _as_utc(row.last_seen_at):
             continue
+        _refresh_attributes(row, product)
         row.last_seen_at = chunk.observed_at
         unchanged = (row.price, row.amount, row.hidden) == (
             product.price,
