@@ -1,17 +1,12 @@
 """Integration tests of the backup system against a real PostgreSQL server.
 
-They run the real ``backup.sh`` and ``pg_restore`` and are skipped unless
-``BACKUP_INTEGRATION=1``. ``BACKUP_TEST_DATABASE_URL`` must point at a server
-whose user may create databases, and the PostgreSQL 17 client tools
-(``pg_dump``, ``pg_restore``, ``createdb``, ``dropdb``) must be on the PATH.
-The ``backup-integration`` CI job provides all of that.
+They run the real ``backup.sh`` and ``pg_restore`` with the PostgreSQL 17 client
+tools of the test container.
 """
 
 import os
 import subprocess
-import sys
 import time
-import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -26,45 +21,10 @@ from sqlalchemy.orm import sessionmaker
 from app.db_service import repository, restore
 from app.db_service.database import normalize_database_url
 from app.db_service.tables import CatalogEvent, Product
+from tests.integration.support import REPO_ROOT, pg_env
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("BACKUP_INTEGRATION") != "1",
-    reason="set BACKUP_INTEGRATION=1 to run against a live PostgreSQL server",
-)
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKUP_SCRIPT = REPO_ROOT / "deploy" / "docker" / "backup" / "backup.sh"
-ALEMBIC_INI = REPO_ROOT / "db" / "alembic.ini"
 DAY = 24 * 60 * 60
-
-
-def pg_env(url: str) -> dict[str, str]:
-    """Build the environment that points PostgreSQL tools at a database."""
-    parsed = make_url(url)
-    env = dict(os.environ)
-    env.update(
-        PGHOST=parsed.host or "localhost",
-        PGPORT=str(parsed.port or 5432),
-        PGUSER=parsed.username or "",
-        PGPASSWORD=parsed.password or "",
-        PGDATABASE=parsed.database or "",
-    )
-    return env
-
-
-def with_database(url: str, name: str) -> str:
-    """Return the same server URL for another database."""
-    return make_url(url).set(database=name).render_as_string(hide_password=False)
-
-
-def migrate(url: str) -> None:
-    """Create the real schema with the project's Alembic migrations."""
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "head"],
-        cwd=REPO_ROOT,
-        env={**os.environ, "DATABASE_URL": url},
-        check=True,
-    )
 
 
 def seed(url: str, *articles: str, run_id: str = "run-1") -> None:
@@ -121,29 +81,16 @@ def make_old(path: Path, days: int) -> None:
 
 
 @pytest.fixture
-def make_database():
-    """Create throw-away databases on the test server and drop them afterwards."""
-    admin_url = os.environ["BACKUP_TEST_DATABASE_URL"]
-    created: list[str] = []
+def make_database(make_database):
+    """Extend the shared factory with catalogue history in the new database."""
 
     def factory(migrated: bool = False, articles: tuple[str, ...] = ()) -> str:
-        name = f"rc_it_{uuid.uuid4().hex[:12]}"
-        subprocess.run(["createdb", name], env=pg_env(admin_url), check=True)
-        created.append(name)
-        url = with_database(admin_url, name)
-        if migrated:
-            migrate(url)
+        url = make_database(migrated)
         if articles:
             seed(url, *articles)
         return url
 
-    yield factory
-
-    for name in created:
-        subprocess.run(
-            ["dropdb", "--if-exists", "--force", name],
-            env=pg_env(admin_url),
-        )
+    return factory
 
 
 def test_a_backup_is_a_restorable_dump_without_leftovers(make_database, tmp_path):

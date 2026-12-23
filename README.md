@@ -27,8 +27,8 @@ poetry run python -m black app
 poetry run python -m pytest -q
 ```
 
-GitHub Actions runs `black --check app` and `pytest -q` on every push and pull
-request.
+GitHub Actions runs `black --check app tests` and `pytest -q` on every push and
+pull request, and runs the integration tests in Docker.
 
 ## Logging
 
@@ -237,16 +237,15 @@ available. Initialize the user token once with `GOOGLE_AUTH_MODE=user` and
 `python -m app.downloader.reference.auth_cli` before relying on that fallback.
 
 
-### Kafka TLS integration check
+### Integration tests
 
-With the Compose stack configured from `.env`, run the isolated live-broker checks with:
+The unit and integration tests run together in one container, next to a
+throw-away Kafka (SASL_SSL), PostgreSQL 17 and Redis. No `.env` is needed:
 
 ```bash
-docker compose --env-file .env -f deploy/docker/compose.yaml --profile integration run --build --rm kafka_tls_integration_test
+docker compose -f deploy/docker/compose.test.yaml run --build --rm tests
+docker compose -f deploy/docker/compose.test.yaml down --volumes
 ```
 
-The checks validate the broker certificate against the configured private CA,
-confirm that the broker certificate is rejected by the system trust store, and
-round-trip a uniquely named test record through a SASL_SSL producer and consumer.
-The integration service is opt-in and does not start with the normal application
-stack.
+Rules and the plan are in
+[tests/integration/README.md](tests/integration/README.md).

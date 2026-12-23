@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies
         run: poetry install --with dev --no-interaction --no-ansi
       - name: Check formatting with Black
-        run: poetry run python -m black --check --workers 1 app
+        run: poetry run python -m black --check --workers 1 app tests
       - name: Run test suite
         run: >-
           poetry run python -m pytest -q --cov=app --cov-report=term-missing
@@ -68,70 +68,32 @@ jobs:
       - name: Check that the models and migrations agree
         run: poetry run alembic -c db/alembic.ini check
 
-  backup-integration:
-    # Runs the real backup script, the backup image and pg_restore against a
-    # live PostgreSQL 17 server.
+  integration:
+    # Unit and integration tests in one container, next to Kafka (SASL_SSL),
+    # PostgreSQL 17 and Redis. All credentials are public dummy values.
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
-      BACKUP_INTEGRATION: "1"
-      BACKUP_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      COMPOSE_FILE: deploy/docker/compose.test.yaml
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Poetry
-        run: pipx install poetry==2.5.1
-      - name: Install dependencies
-        run: poetry install --with dev --no-interaction --no-ansi
-      - name: Install the PostgreSQL 17 client tools
+      - name: Run the tests with joint branch coverage
+        run: docker compose run --build --rm tests
+      - name: Check the backup image, its schedule and the initial backup
         run: |
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
-            https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-17
-          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
-      - name: Run the backup and restore integration tests
-        run: >-
-          poetry run python -m pytest -v -p no:cacheprovider
-          app/db_service/tests/test_db_service_backup_integration.py
-      - name: Build the backup image
-        run: docker build -f deploy/docker/Dockerfile.db_backup -t realclimate-db-backup .
-      - name: The image schedules the dump for Mondays at 14:00
-        run: |
+          docker build -f deploy/docker/Dockerfile.db_backup -t realclimate-db-backup .
+
           crontab="$(docker run --rm --entrypoint cat realclimate-db-backup /etc/crontabs/root)"
           echo "$crontab"
           echo "$crontab" | grep -q '^0 14 \* \* 1 /usr/local/bin/backup.sh'
-      - name: The container takes the initial backup and the dump can be read
-        env:
-          PGHOST: localhost
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: |
-          createdb smoke
-          DATABASE_URL=postgresql://postgres:postgres@localhost:5432/smoke \
-            poetry run alembic -c db/alembic.ini upgrade head
+
+          docker compose exec -T postgres createdb -U postgres smoke
+          docker compose run --rm \
+            -e DATABASE_URL=postgresql://postgres:postgres@postgres:5432/smoke \
+            tests alembic -c db/alembic.ini upgrade head
           mkdir -p "$RUNNER_TEMP/backups"
-          docker run -d --name backup-smoke --network host \
-            -e TZ=Europe/Minsk -e PGHOST=localhost -e PGUSER=postgres \
+          docker run -d --name backup-smoke --network realclimate-test_default \
+            -e TZ=Europe/Minsk -e PGHOST=postgres -e PGUSER=postgres \
             -e PGPASSWORD=postgres -e PGDATABASE=smoke \
             -e BACKUP_DIR=/backups -e INITIAL_BACKUP_DELAY=2 \
             -v "$RUNNER_TEMP/backups:/backups" realclimate-db-backup
@@ -140,44 +102,10 @@ jobs:
             sleep 1
           done
           docker logs backup-smoke
-          dump="$(ls "$RUNNER_TEMP"/backups/realclimate-*.dump)"
-          pg_restore --list "$dump" | grep -q 'TABLE public products'
-      - name: Stop the backup container
+          docker exec backup-smoke sh -c 'pg_restore --list /backups/realclimate-*.dump' \
+            | grep -q 'TABLE public products'
+      - name: Remove the test environment
         if: always()
-        run: docker rm -f backup-smoke || true
-
-  kafka-tls-integration:
-    runs-on: ubuntu-latest
-    env:
-      KAFKA_SASL_USERNAME: ci-kafka-user
-      KAFKA_SASL_PASSWORD: ci-kafka-secret
-      KAFKA_TLS_STORE_PASSWORD: ci-store-secret
-      POSTGRES_PASSWORD: ci-postgres-secret
-      TAPTOP_CMS_URL: https://example.invalid
-      TAPTOP_BASE_URL: https://example.invalid
-      TAPTOP_USERNAME: ci-user
-      TAPTOP_PASSWORD: ci-password
-      TAPTOP_ACCESS: u;123456
-      TAPTOP_VER_ID: "1"
-      TAPTOP_DESIGN_ID: "1"
-      TAPTOP_SHOP_ID: "1"
-      GOOGLE_SHEET_URL: https://example.invalid/sheet
-      GOOGLE_SHEET_NAME: ci-test
-      TELEGRAM_BOT_TOKEN: 123456:ci-test
-      TELEGRAM_CHAT_ID: "123456"
-      EMAIL_SMTP_HOST: smtp.example.invalid
-      EMAIL_SENDER: ci@example.invalid
-      EMAIL_RECIPIENTS: first@example.invalid,second@example.invalid
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Check Docker Compose
-        run: docker compose version
-      - name: Run live Kafka TLS integration checks
-        run: >-
-          docker compose -f deploy/docker/compose.yaml --profile integration
-          run --build --rm kafka_tls_integration_test
-      - name: Stop Kafka and remove test volumes
-        if: always()
-        run: >-
-          docker compose -f deploy/docker/compose.yaml down --volumes --remove-orphans
+        run: |
+          docker rm -f backup-smoke || true
+          docker compose down --volumes --remove-orphans

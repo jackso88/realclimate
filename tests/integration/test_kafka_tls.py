@@ -1,8 +1,4 @@
-"""Live TLS integration checks for the Compose Kafka broker.
-
-Run in the integration-test container with:
-    python -m unittest app.messaging.tests.test_messaging_kafka_tls_integration -v
-"""
+"""Live TLS integration checks for the Kafka broker of the test environment."""
 
 import os
 import socket
@@ -12,10 +8,6 @@ import unittest
 from uuid import uuid4
 
 
-@unittest.skipUnless(
-    os.getenv("KAFKA_TLS_INTEGRATION") == "1",
-    "set KAFKA_TLS_INTEGRATION=1 to run against a live Kafka broker",
-)
 class KafkaTLSIntegrationTests(unittest.TestCase):
     """Verify TLS trust and a Kafka message round trip against a live broker."""
 

@@ -15,6 +15,7 @@ from app.messaging.exceptions import (
     RetryableMessageError,
     RequestTimeoutError,
 )
+from app.messaging.shutdown import GracefulShutdown
 from realclimate_contracts import Envelope
 from realclimate_contracts.topics import CORE_NOTIFICATIONS
 
@@ -206,9 +207,11 @@ def run_consumer(
             before Kafka considers the consumer dead and reassigns its
             partitions. Must exceed the handler's worst-case duration.
 
-    This function runs until interrupted. Records are committed after a
-    successful handler or a non-retryable handler failure. A handler can raise
-    :class:`RetryableMessageError` to seek back to its record and retry it.
+    This function runs until interrupted or until SIGTERM arrives; a record
+    that is being handled at that moment is finished and committed. Records
+    are committed after a successful handler or a non-retryable handler
+    failure. A handler can raise :class:`RetryableMessageError` to seek back
+    to its record and retry it.
 
     Raises:
         RuntimeError: If Kafka returns a non-EOF consumer error.
@@ -228,6 +231,7 @@ def run_consumer(
         }
     )
     topics = [topic] if isinstance(topic, str) else topic
+    shutdown = GracefulShutdown().install()
     consumer.subscribe(topics)
     logger.info("Kafka consumer subscribed to %s", ", ".join(topics))
     heartbeat_reporter = None
@@ -238,9 +242,10 @@ def run_consumer(
         heartbeat_reporter = HeartbeatReporter(bus, service_name)
         heartbeat_reporter.start()
     try:
-        while True:
+        while not shutdown.requested:
             kafka_message = consumer.poll(1.0)
-            if kafka_message is None:
+            # A record polled after SIGTERM stays uncommitted for the next run.
+            if kafka_message is None or shutdown.requested:
                 continue
             if kafka_message.error():
                 if kafka_message.error().code() == KafkaError._PARTITION_EOF:
@@ -279,7 +284,7 @@ def run_consumer(
                     backoff,
                     attempt,
                 )
-                sleep(backoff)
+                shutdown.run_interruptible(lambda: sleep(backoff))
             except Exception:
                 logger.exception("Unhandled message failure on topic(s) %s", topics)
                 if heartbeat_reporter:
@@ -314,6 +319,7 @@ def run_consumer(
         if heartbeat_reporter:
             heartbeat_reporter.stop()
         consumer.close()
+        shutdown.restore()
 
 
 def publish_reply(
