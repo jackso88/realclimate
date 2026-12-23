@@ -21,9 +21,8 @@ from sqlalchemy.orm import sessionmaker
 from app.db_service import repository, restore
 from app.db_service.database import normalize_database_url
 from app.db_service.tables import CatalogEvent, Product
-from tests.integration.support import REPO_ROOT, pg_env
+from tests.integration.support import run_backup
 
-BACKUP_SCRIPT = REPO_ROOT / "deploy" / "docker" / "backup" / "backup.sh"
 DAY = 24 * 60 * 60
 
 
@@ -62,16 +61,6 @@ def read_state(url: str) -> tuple[set[str], int, str | None]:
     finally:
         engine.dispose()
     return articles, events, revision
-
-
-def run_backup(url: str, folder: Path, **extra: str):
-    """Run the real backup script against a database."""
-    env = pg_env(url)
-    env["BACKUP_DIR"] = str(folder)
-    env.update(extra)
-    return subprocess.run(
-        ["sh", str(BACKUP_SCRIPT)], env=env, capture_output=True, text=True
-    )
 
 
 def make_old(path: Path, days: int) -> None:
