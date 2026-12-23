@@ -48,7 +48,9 @@ only its own CSV in a `current_downloaded` event to
 `downloader.current.completed`. Core subscribes to both downloader topics and
 uses Redis to pair the two payloads by the scheduler's `correlation_id`. It
 processes the pair and publishes `catalogue_processed` to
-`core.process.results`. The uploader subscribes to core results and imports
+`core.process.results`. All results share one Kafka key, so they stay in one
+partition and are handled in the order of publication, retries included. The
+uploader subscribes to core results and imports
 only messages with detailed changes. The same `correlation_id` is preserved
 through the pipeline and included in failure notifications. Each service can
 have multiple instances in its own consumer group; Kafka delivers each event

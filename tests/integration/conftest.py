@@ -9,7 +9,11 @@ import subprocess
 import uuid
 
 import pytest
+from realclimate_contracts import topics
 
+from app.messaging.db_client import DbClient
+from app.messaging.kafka import KafkaBus
+from tests.integration.kafka_support import ensure_topics
 from tests.integration.support import (
     ServiceProcess,
     migrate,
@@ -57,13 +61,55 @@ def start_service(tmp_path):
     """Start services as subprocesses and stop whatever a test leaves running."""
     started: list[ServiceProcess] = []
 
-    def factory(module: str, env: dict[str, str] | None = None) -> ServiceProcess:
+    def factory(
+        module: str,
+        env: dict[str, str] | None = None,
+        command: list[str] | None = None,
+    ) -> ServiceProcess:
         log_path = tmp_path / f"{module}-{len(started)}.log"
-        service = ServiceProcess(module, log_path, env)
+        service = ServiceProcess(module, log_path, env, command)
         started.append(service)
         return service
 
     yield factory
 
     for service in started:
-        service.kill()
+        service.stop()
+
+
+@pytest.fixture(scope="session")
+def pipeline_topics() -> None:
+    """Create the topics of the database and analytics services."""
+    ensure_topics(
+        topics.DB_REQUESTS,
+        topics.DB_RESPONSES,
+        topics.CORE_PROCESS_RESULTS,
+        topics.CORE_NOTIFICATIONS,
+        topics.HEALTH_HEARTBEATS,
+    )
+
+
+@pytest.fixture
+def start_db_service(pipeline_topics, start_service):
+    """Start the real database worker against a database and wait for it."""
+
+    def factory(database_url: str) -> ServiceProcess:
+        service = start_service(
+            "app.db_service.consumer", {"DATABASE_URL": database_url}
+        )
+        service.wait_for("Kafka consumer subscribed")
+        return service
+
+    return factory
+
+
+@pytest.fixture
+def bus(pipeline_topics) -> KafkaBus:
+    """A real Kafka bus, configured like the one of a service."""
+    return KafkaBus(os.environ["KAFKA_BOOTSTRAP_SERVERS"])
+
+
+@pytest.fixture
+def db_client(bus) -> DbClient:
+    """The client the services use, with a reply group of this test only."""
+    return DbClient(bus, response_group=f"it-db-responses-{uuid.uuid4().hex}")

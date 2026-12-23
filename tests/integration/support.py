@@ -13,6 +13,7 @@ from sqlalchemy.engine import make_url
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = REPO_ROOT / "db" / "alembic.ini"
+BACKUP_SCRIPT = REPO_ROOT / "deploy" / "docker" / "backup" / "backup.sh"
 
 
 def pg_env(url: str) -> dict[str, str]:
@@ -49,17 +50,39 @@ def with_database(url: str, name: str) -> str:
     return make_url(url).set(database=name).render_as_string(hide_password=False)
 
 
-def migrate(url: str) -> None:
+def migrate(url: str, revision: str = "head") -> None:
     """Create the real schema with the project's Alembic migrations.
 
     Args:
         url: URL of the database to migrate.
+        revision: Alembic revision to upgrade to.
     """
     subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", revision],
         cwd=REPO_ROOT,
         env={**os.environ, "DATABASE_URL": url},
         check=True,
+    )
+
+
+def run_backup(
+    url: str, folder: Path, **extra: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the real backup script against a database.
+
+    Args:
+        url: URL of the database to dump.
+        folder: Folder that receives the dump.
+        **extra: Environment variables that override the defaults.
+
+    Returns:
+        The finished process of ``backup.sh``.
+    """
+    env = pg_env(url)
+    env["BACKUP_DIR"] = str(folder)
+    env.update(extra)
+    return subprocess.run(
+        ["sh", str(BACKUP_SCRIPT)], env=env, capture_output=True, text=True
     )
 
 
@@ -90,6 +113,8 @@ def redis_command(url: str, command: str) -> str:
 class ServiceProcess:
     """A service started the way its container starts it: ``python -m``.
 
+    A container with a longer start command passes it as ``command``.
+
     Coverage follows the process (see ``[tool.coverage.run]``). The output goes
     to a file, so a talkative service can never block on a full pipe.
 
@@ -97,16 +122,21 @@ class ServiceProcess:
         module: Module to run, for example ``app.analytics.consumer``.
         log_path: File that receives stdout and stderr.
         env: Variables added to the current environment.
+        command: Full command that replaces ``python -m module``.
     """
 
     def __init__(
-        self, module: str, log_path: Path, env: dict[str, str] | None = None
+        self,
+        module: str,
+        log_path: Path,
+        env: dict[str, str] | None = None,
+        command: list[str] | None = None,
     ) -> None:
         self.module = module
         self.log_path = log_path
         with log_path.open("wb") as log:
             self.process = subprocess.Popen(
-                [sys.executable, "-m", module],
+                command or [sys.executable, "-m", module],
                 cwd=REPO_ROOT,
                 env={**os.environ, **(env or {})},
                 stdout=log,
@@ -151,8 +181,19 @@ class ServiceProcess:
         self.process.send_signal(signal.SIGTERM)
         return self.process.wait(timeout)
 
-    def kill(self) -> None:
-        """Make sure nothing is left running after a test."""
+    def stop(self) -> None:
+        """Make sure nothing is left running after a test.
+
+        SIGTERM comes first, so that a consumer leaves its group. A killed one
+        keeps its partitions until the session times out, and the service of the
+        next test would get no messages meanwhile.
+        """
         if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+            try:
+                self.process.wait(30)
+                return
+            except subprocess.TimeoutExpired:
+                pass
             self.process.kill()
             self.process.wait()

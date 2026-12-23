@@ -10,7 +10,7 @@ from realclimate_contracts.db import (
     AbsentArticlesState,
 )
 from realclimate_contracts.topics import DB_REQUESTS, DB_RESPONSES
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DataError, OperationalError
 
 from app.db_service import consumer
 from app.db_service.models import DbServiceSettings
@@ -87,6 +87,17 @@ def test_a_database_failure_is_reported_to_the_requester(session_factory):
 
     assert reply.error.startswith(consumer.DATABASE_UNAVAILABLE)
     assert "connection refused" not in reply.error
+
+
+def test_rejected_data_is_not_reported_as_an_outage(session_factory):
+    class RejectingFactory:
+        def begin(self):
+            raise DataError("statement", {}, Exception("NUL in secret value"))
+
+    reply = run(RejectingFactory(), ABSENT_ARTICLES_GET)
+
+    assert reply.error == ("Invalid absent_articles.get data: rejected by the database")
+    assert consumer.DATABASE_UNAVAILABLE not in reply.error
 
 
 def test_a_request_without_a_reply_topic_is_executed_silently(session_factory):

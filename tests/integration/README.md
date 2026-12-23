@@ -37,12 +37,19 @@ Redis. Файл `.env` не нужен.
 - Сеть тестового compose закрыта наружу (`internal: true`), поэтому фейки
   запускаются внутри тестового контейнера.
 - Топики на тестовом брокере заранее не создаются (автосоздание выключено):
-  тест создаёт нужные ему сам.
+  тест создаёт нужные ему сам (`kafka_support.ensure_topics`, число партиций
+  как в `kafka_init`).
+- `start_db_service(url)` — настоящий `db_service` на этой базе; `db_client` и
+  `bus` — клиенты, которыми пользуются сервисы.
+- `kafka_support.wait_until_consumed(группа, топик)` ждёт, пока сервис
+  закоммитит все сообщения: так проверяется, что повтор обработан.
+- Сервисы останавливаются по SIGTERM и выходят из consumer group. Убитый
+  consumer держит партиции до таймаута сессии и мешает следующему тесту.
 
 ## План
 
 1. Каркас (готово): контейнер, compose, перенос тестов Kafka TLS и бэкапа.
-2. `db_service`, `analytics`, `restore`.
+2. `db_service`, `analytics`, `restore` (готово).
 3. `downloader_reference` → `core`.
 4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter`.
 5. `scheduler`, `health_monitor`, `notifications`.
