@@ -3,6 +3,7 @@
 import logging
 import math
 import time
+from functools import partial
 from typing import Callable
 
 from confluent_kafka import Consumer, KafkaError
@@ -15,6 +16,7 @@ from app.health_monitor.models import (
 )
 from app.messaging.config import load_client_settings
 from app.messaging.kafka import sanitize_error
+from app.messaging.shutdown import GracefulShutdown
 from realclimate_contracts import Envelope
 from realclimate_contracts.topics import HEALTH_HEARTBEATS
 from app.notifications.bot.telegram import send_telegram_message
@@ -294,6 +296,30 @@ def _check_broker(admin_client) -> tuple[bool, str | None]:
     return True, None
 
 
+def _deliver_alert(
+    alert: tuple[str, ServiceTransition | bool, str | None],
+    settings,
+    notifier,
+) -> bool:
+    """Send one queued alert.
+
+    Args:
+        alert: Alert type, its subject and an optional detail.
+        settings: Monitor settings with the heartbeat timeout.
+        notifier: Telegram message sender.
+
+    Returns:
+        ``True`` when the alert can leave the queue.
+    """
+    alert_type, subject, detail = alert
+    if alert_type == "broker" and isinstance(subject, bool):
+        return _send_broker_state(subject, detail, notifier)
+    if alert_type == "service" and isinstance(subject, ServiceTransition):
+        return _send_transition(subject, settings.heartbeat_timeout_seconds, notifier)
+    logger.error("Discarding malformed health alert: %s", alert_type)
+    return True
+
+
 def run_health_monitor(
     settings: HealthMonitorSettings,
     notifier: Callable[[str], None] = send_telegram_message,
@@ -318,6 +344,7 @@ def run_health_monitor(
         }
     )
     admin_client = AdminClient(kafka_config)
+    shutdown = GracefulShutdown().install()
     consumer.subscribe([HEALTH_HEARTBEATS])
     monotonic_now = time.monotonic()
     tracker = HeartbeatTracker(
@@ -338,7 +365,7 @@ def run_health_monitor(
         ", ".join(settings.monitored_services),
     )
     try:
-        while True:
+        while not shutdown.requested:
             try:
                 message = consumer.poll(min(1.0, settings.check_interval_seconds))
             except Exception:
@@ -410,20 +437,14 @@ def run_health_monitor(
                     pending_alerts.append(("service", transition, None))
 
             if pending_alerts and monotonic_now >= next_alert_attempt:
-                alert_type, subject, detail = pending_alerts[0]
-                if alert_type == "broker" and isinstance(subject, bool):
-                    delivered = _send_broker_state(subject, detail, notifier)
-                elif alert_type == "service" and isinstance(subject, ServiceTransition):
-                    delivered = _send_transition(
-                        subject,
-                        settings.heartbeat_timeout_seconds,
-                        notifier,
-                    )
-                else:
-                    logger.error("Discarding malformed health alert: %s", alert_type)
-                    delivered = True
+                # Delivery may wait for Kafka or the rate limiter for minutes;
+                # a shutdown does not wait for it.
+                delivered = shutdown.run_interruptible(
+                    partial(_deliver_alert, pending_alerts[0], settings, notifier)
+                )
                 next_alert_attempt = monotonic_now + settings.check_interval_seconds
                 if delivered:
                     pending_alerts.pop(0)
     finally:
         consumer.close()
+        shutdown.restore()
