@@ -30,7 +30,9 @@ def is_retryable_transport_error(error: Exception) -> bool:
         return True
 
     if isinstance(error, requests.HTTPError):
-        status_code = error.response.status_code if error.response else None
+        # A Response with an error status is falsy, so compare with None.
+        response = error.response
+        status_code = None if response is None else response.status_code
         return status_code in {408, 425, 429} or (
             status_code is not None and status_code >= 500
         )
