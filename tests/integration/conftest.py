@@ -14,7 +14,7 @@ from realclimate_contracts import topics
 from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
 from tests.integration.catalogue_support import FakeSheet, Pipeline
-from tests.integration.kafka_support import ensure_topics
+from tests.integration.kafka_support import end_offsets, ensure_topics, rewind
 from tests.integration.support import (
     ServiceProcess,
     migrate,
@@ -130,9 +130,12 @@ def catalogue_topics(pipeline_topics) -> None:
 
 
 @pytest.fixture
-def pipeline(catalogue_topics, bus) -> Pipeline:
+def pipeline(catalogue_topics, bus):
     """The test's side of the catalogue pipeline."""
-    return Pipeline(bus)
+    yield Pipeline(bus)
+    # The analytics tests expect to read only what they publish themselves.
+    topic = topics.CORE_PROCESS_RESULTS
+    rewind("analytics-service", topic, end_offsets(topic))
 
 
 @pytest.fixture
