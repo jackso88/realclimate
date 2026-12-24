@@ -109,6 +109,18 @@ def test_release_requires_the_current_workers_claim_token():
     assert "test:inputs:corr-1" in redis.hashes
 
 
+def test_a_claim_is_visible_until_it_is_released():
+    store = RedisPendingInputsStore(FakeRedis(), key_prefix="test:inputs")
+    store.save_reference("corr-1", b"ref", "digest", "token-1")
+    assert store.is_claimed("corr-1") is False
+
+    store.save_current("corr-1", b"current", "token-2")
+    assert store.is_claimed("corr-1") is True
+
+    store.release("corr-1", "token-2")
+    assert store.is_claimed("corr-1") is False
+
+
 def test_complete_removes_pair_and_claim():
     redis = FakeRedis()
     store = RedisPendingInputsStore(redis, key_prefix="test:inputs")

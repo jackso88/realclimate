@@ -13,6 +13,7 @@ from realclimate_contracts.topics import (
     REFERENCE_PIPELINE_COMPLETED,
 )
 from app.core.config import configure_logging, load_settings
+from app.core.exceptions import PairInProgressError
 from app.core.models import CoreSettings
 from app.core.pending_inputs import RedisPendingInputsStore
 from app.core.redis_client import RedisClient, RedisCommandError
@@ -60,7 +61,8 @@ def handle_process(
     Raises:
         ValueError: If the event contract is malformed or unsupported.
         RetryableMessageError: If Redis or the database service is unavailable
-            or rejects a command, so Kafka can redeliver the event.
+            or rejects a command, or another lease holds the complete pair, so
+            Kafka can redeliver the event.
         Exception: If input processing or publication fails.
     """
     claimed = False
@@ -95,6 +97,11 @@ def handle_process(
             raise ValueError(f"Unsupported core command: {message.command}")
 
         if not claimed:
+            if pending_inputs.is_claimed(correlation_id):
+                raise PairInProgressError(
+                    "Core inputs are leased by another run "
+                    f"correlation_id={correlation_id}"
+                )
             logger.info(
                 "Stored %s input; waiting for its correlated partner "
                 "correlation_id=%s",
@@ -162,6 +169,10 @@ def handle_process(
             correlation_id,
             len(changes),
         )
+    except PairInProgressError:
+        # Not a failure to report: the record is retried until the run that
+        # holds the lease completes the pair or the lease expires.
+        raise
     except Exception as error:
         logger.exception("Core catalogue processing failed")
         try:

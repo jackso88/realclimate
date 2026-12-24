@@ -7,6 +7,7 @@ import pytest
 
 from realclimate_contracts import Envelope
 from app.core import consumer
+from app.core.exceptions import PairInProgressError
 from app.core.models import CoreSettings
 from app.messaging.exceptions import RetryableMessageError
 from app.messaging.payloads import encode_bytes
@@ -19,6 +20,9 @@ class FakePendingInputs:
         self.released = []
 
     def is_completed(self, correlation_id):
+        return False
+
+    def is_claimed(self, correlation_id):
         return False
 
     def save_reference(self, correlation_id, content, sha256, claim_token):
@@ -103,3 +107,23 @@ def test_core_main_creates_redis_store_and_subscribes_to_both_sources(monkeypatc
     assert args[3].keywords == {"settings": settings, "pending_inputs": store}
     assert kwargs == {"service_name": "core"}
     store.client.close.assert_called_once_with()
+
+
+def test_a_leased_pair_is_retried_without_a_failure_report(monkeypatch):
+    failure = Mock()
+    monkeypatch.setattr(consumer, "publish_failure", failure)
+    pending = FakePendingInputs()
+    pending.is_claimed = lambda _correlation_id: True
+    message = Envelope.create(
+        "current_downloaded",
+        {"current_csv_gzip_base64": encode_bytes(b"current")},
+        correlation_id="run-leased",
+    )
+    bus = FakeBus()
+
+    with pytest.raises(PairInProgressError):
+        consumer.handle_process(message, bus, CoreSettings(), pending, Mock())
+
+    failure.assert_not_called()
+    assert bus.published == []
+    assert pending.released == []

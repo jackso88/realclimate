@@ -14,7 +14,7 @@ from tests.integration.catalogue_support import (
     item,
     sheet,
 )
-from tests.integration.kafka_support import end_offsets, rewind, wait_until_consumed
+from tests.integration.kafka_support import end_offsets, rewind
 from tests.integration.support import migrate, redis_command
 
 ROWS = sheet(item("A-1", price="90"))
@@ -167,21 +167,20 @@ def test_unreachable_redis_is_retried_until_it_answers(database, start_core, pip
         listener.shutdown(socket.SHUT_RDWR)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known bug: the lease of a killed worker makes core drop the redelivery",
-)
 def test_an_input_redelivered_after_a_killed_worker_is_processed(
     database, start_core, pipeline, redis_url
 ):
-    start_core()
+    core = start_core()
     run = pipeline.new_run()
     pipeline.send_reference(run, ROWS)
     pipeline.settle()
     # What a worker killed during processing leaves behind: its lease.
-    redis_command(redis_url, f"SET core:pending:claim:{run} dead-worker EX 7200")
+    redis_command(redis_url, f"SET core:pending:claim:{run} dead-worker EX 5")
 
     pipeline.send_current(run, EXPORT)
-    wait_until_consumed(CORE_GROUP, topics.CURRENT_DOWNLOADS)
+    core.wait_for("Retrying Kafka record")
+    assert pipeline.results(run) == []
+    pipeline.settle()
 
     assert len(pipeline.results(run)) == 1
+    assert [n.command for n in pipeline.notifications(run)] == ["detailed_changes"]
