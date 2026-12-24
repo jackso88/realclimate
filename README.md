@@ -219,7 +219,9 @@ TTL makes Kafka redelivery of already completed input a no-op. Its AOF
 persistence and Docker volume preserve pending pairs across Redis container
 restarts. The default `CORE_PENDING_INPUT_TTL_SECONDS` and
 `CORE_PROCESSING_CLAIM_TTL_SECONDS` values
-are 86400 and 7200 seconds; `noeviction` is configured so Redis does not evict
+are 86400 and 300 seconds. The claim is a lease on a complete pair: a record
+that finds the pair leased by another run is retried rather than committed, so
+input of a killed worker is processed once the lease expires. `noeviction` is configured so Redis does not evict
 pending inputs under memory pressure. Core seeks and retries Kafka records when
 Redis is unavailable, and commits after the Redis operation succeeds. Other
 processing failures are reported and committed so malformed or unprocessable
