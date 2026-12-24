@@ -13,7 +13,8 @@ from realclimate_contracts import topics
 
 from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
-from tests.integration.kafka_support import ensure_topics
+from tests.integration.catalogue_support import FakeSheet, Pipeline
+from tests.integration.kafka_support import end_offsets, ensure_topics, rewind
 from tests.integration.support import (
     ServiceProcess,
     migrate,
@@ -113,3 +114,76 @@ def bus(pipeline_topics) -> KafkaBus:
 def db_client(bus) -> DbClient:
     """The client the services use, with a reply group of this test only."""
     return DbClient(bus, response_group=f"it-db-responses-{uuid.uuid4().hex}")
+
+
+@pytest.fixture
+def catalogue_topics(pipeline_topics) -> None:
+    """Create the topics of the downloaders, the core and the rate limiter."""
+    ensure_topics(
+        topics.REFERENCE_SYNC_REQUESTS,
+        topics.REFERENCE_PIPELINE_COMPLETED,
+        topics.REFERENCE_DOWNLOADS,
+        topics.CURRENT_DOWNLOADS,
+        topics.RATE_LIMIT_REQUESTS,
+        topics.RATE_LIMIT_RESPONSES,
+    )
+
+
+@pytest.fixture
+def pipeline(catalogue_topics, bus):
+    """The test's side of the catalogue pipeline."""
+    yield Pipeline(bus)
+    # The analytics tests expect to read only what they publish themselves.
+    topic = topics.CORE_PROCESS_RESULTS
+    rewind("analytics-service", topic, end_offsets(topic))
+
+
+@pytest.fixture
+def excluded_csv(tmp_path):
+    """Where the core of a test writes the excluded rows."""
+    return tmp_path / "outputs" / "excluded.csv"
+
+
+@pytest.fixture
+def start_core(catalogue_topics, start_service, redis_url, excluded_csv):
+    """Start the real core worker and wait until it listens."""
+
+    def factory(**env: str):
+        service = start_service(
+            "app.core.consumer",
+            {
+                "CORE_PENDING_REDIS_URL": redis_url,
+                "EXCLUDED_CSV_PATH": str(excluded_csv),
+                **env,
+            },
+        )
+        service.wait_for("Kafka consumer subscribed")
+        return service
+
+    return factory
+
+
+@pytest.fixture
+def fake_sheet(tmp_path) -> FakeSheet:
+    """The Google Sheet the fake API shows."""
+    return FakeSheet(tmp_path / "sheet.json")
+
+
+@pytest.fixture
+def start_reference_downloader(catalogue_topics, start_service, redis_url, fake_sheet):
+    """Start the reference downloader with its rate limiter and a fake Google."""
+
+    def factory():
+        limiter = start_service(
+            "app.rate_limiter.consumer",
+            {
+                "RATE_LIMITER_REDIS_URL": redis_url,
+                "RATE_LIMIT_GOOGLE_SHEETS_MIN_INTERVAL_MS": "1",
+            },
+        )
+        limiter.wait_for("Kafka consumer subscribed")
+        service = start_service("tests.integration.google_fake", fake_sheet.env)
+        service.wait_for("Kafka consumer subscribed")
+        return service
+
+    return factory

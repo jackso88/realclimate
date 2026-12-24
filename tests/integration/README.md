@@ -45,12 +45,17 @@ Redis. Файл `.env` не нужен.
   закоммитит все сообщения: так проверяется, что повтор обработан.
 - Сервисы останавливаются по SIGTERM и выходят из consumer group. Убитый
   consumer держит партиции до таймаута сессии и мешает следующему тесту.
+- `pipeline` — роли `scheduler`, `downloader_current` и `uploader`; `start_core`
+  и `start_reference_downloader` — настоящие сервисы (второй вместе с
+  `rate_limiter`).
+- `fake_sheet` — Google Sheets: настоящий `gspread`, подменён только HTTP
+  транспорт (`google_fake.py`); ошибки API задаются статусом ответа.
 
 ## План
 
 1. Каркас (готово): контейнер, compose, перенос тестов Kafka TLS и бэкапа.
 2. `db_service`, `analytics`, `restore` (готово).
-3. `downloader_reference` → `core`.
+3. `downloader_reference` → `core` (готово).
 4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter`.
 5. `scheduler`, `health_monitor`, `notifications`.
 6. `dashboard` и PDF.

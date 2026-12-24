@@ -190,7 +190,7 @@ services:
       EXCLUDED_CSV_PATH: /app/storage/outputs/for_zalivka_excluded.csv
       CORE_PENDING_REDIS_URL: redis://redis:6379/0
       CORE_PENDING_INPUT_TTL_SECONDS: ${CORE_PENDING_INPUT_TTL_SECONDS:-86400}
-      CORE_PROCESSING_CLAIM_TTL_SECONDS: ${CORE_PROCESSING_CLAIM_TTL_SECONDS:-7200}
+      CORE_PROCESSING_CLAIM_TTL_SECONDS: ${CORE_PROCESSING_CLAIM_TTL_SECONDS:-300}
     volumes:
       - *kafka_ca_volume
       - ../../storage/outputs:/app/storage/outputs

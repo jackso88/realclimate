@@ -48,6 +48,9 @@ class FakePendingInputs:
     def is_completed(self, correlation_id):
         return correlation_id in self.done
 
+    def is_claimed(self, correlation_id):
+        return correlation_id in self.claimed
+
     def save_reference(self, correlation_id, content, sha256, claim_token):
         self.parts.setdefault(correlation_id, {})["reference"] = (content, sha256)
         return self._claim(correlation_id, claim_token)

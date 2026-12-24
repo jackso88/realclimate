@@ -127,6 +127,17 @@ class RedisPendingInputsStore:
         """
         return self.client.get(self._completed_key(correlation_id)) is not None
 
+    def is_claimed(self, correlation_id: str) -> bool:
+        """Check whether a processing lease exists for a pipeline ID.
+
+        Args:
+            correlation_id: Pipeline identifier to check.
+
+        Returns:
+            ``True`` until the lease is released, completed or expires.
+        """
+        return self.client.get(self._claim_key(correlation_id)) is not None
+
     def complete(self, correlation_id: str, token: str) -> bool:
         """Delete the pair and mark it completed after successful output.
 
