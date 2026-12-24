@@ -3,7 +3,7 @@
 import logging
 from functools import partial
 
-from app.admin_auth.producer import request_session
+from app.admin_auth.producer import open_checked_session, request_session
 from realclimate_contracts import Envelope
 from app.messaging.exceptions import RetryableMessageError
 from app.messaging.kafka import publish_failure, run_consumer
@@ -16,6 +16,7 @@ from realclimate_contracts.topics import (
     REFERENCE_PIPELINE_COMPLETED,
 )
 from app.uploader.config import configure_logging, load_settings
+from app.uploader.exceptions import ImportQueueError
 from app.uploader.models import Settings
 from app.uploader.queue_processor import (
     delete_uploaded_file,
@@ -54,21 +55,32 @@ def handle_processed_catalogue(
         if settings is None:
             settings = load_settings()
         content = decode_bytes(message.payload["processed_csv_gzip_base64"])
-        session = request_session(
-            bus,
-            ADMIN_AUTH_UPLOADER_RESPONSES,
-            "uploader-auth-rpc",
-        )
-        rate_limit_session(
-            session,
-            getattr(settings, "bootstrap_servers", "localhost:9092"),
-            "uploader",
-            "cms:account",
+
+        def connect(**options):
+            session = request_session(
+                bus,
+                ADMIN_AUTH_UPLOADER_RESPONSES,
+                "uploader-auth-rpc",
+                **options,
+            )
+            rate_limit_session(
+                session,
+                getattr(settings, "bootstrap_servers", "localhost:9092"),
+                "uploader",
+                "cms:account",
+            )
+            return session
+
+        # The queue is read before the upload: it changes nothing in the CMS
+        # and shows whether the session is still accepted.
+        session, baseline_cron_num = open_checked_session(
+            connect,
+            lambda session: get_latest_import_cron_num(session, settings),
+            ImportQueueError,
         )
         uploaded_file = upload_processed_content(
             session, settings, content, "processed.csv"
         )
-        baseline_cron_num = get_latest_import_cron_num(session, settings)
         start_product_import(session, settings, uploaded_file)
         completed_task = wait_for_import_completion(
             session, settings, baseline_cron_num

@@ -13,6 +13,10 @@ class ExportNotReadyError(RuntimeError):
     """Raised when the admin queue has no completed ZIP export."""
 
 
+class ExportFailedError(RuntimeError):
+    """Raised when the CMS reports that the queued export has failed."""
+
+
 class ExportArchiveError(RuntimeError):
     """Raised when the downloaded archive is invalid or has no single CSV."""
 
