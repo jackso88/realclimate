@@ -4,7 +4,7 @@ import os
 import time
 from uuid import uuid4
 
-from confluent_kafka import Consumer, TopicPartition
+from confluent_kafka import Consumer, KafkaException, TopicPartition
 from confluent_kafka.admin import AdminClient, NewTopic
 from realclimate_contracts import Envelope, topics
 
@@ -122,6 +122,36 @@ def rewind(group: str, topic: str, offsets: dict[int, int]) -> None:
             offsets=[TopicPartition(topic, p, o) for p, o in offsets.items()],
             asynchronous=False,
         )
+    finally:
+        consumer.close()
+
+
+def skip_to_end(group: str, topic: str) -> None:
+    """Commit the end of a topic for a stopped group, without joining it.
+
+    The broker accepts such a commit while the group has no members, and no
+    rebalance is waited for.
+
+    Args:
+        group: Consumer group without running members.
+        topic: Topic whose older records the group must never read.
+    """
+    consumer = _consumer(group)
+    deadline = time.monotonic() + TIMEOUT
+    try:
+        offsets = [
+            TopicPartition(topic, partition, offset)
+            for partition, offset in end_offsets(topic).items()
+        ]
+        while True:
+            try:
+                consumer.commit(offsets=offsets, asynchronous=False)
+                return
+            except KafkaException:
+                # The last member of the group may still be leaving.
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
     finally:
         consumer.close()
 

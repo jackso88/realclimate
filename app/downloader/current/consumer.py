@@ -3,8 +3,9 @@
 import logging
 from functools import partial
 
-from app.admin_auth.producer import request_session
+from app.admin_auth.producer import open_checked_session, request_session
 from app.downloader.current.config import configure_logging, load_settings
+from app.downloader.current.exceptions import QueueResponseError
 from app.downloader.current.models import Settings
 from app.downloader.current.queue_processor import (
     download_latest_export_content,
@@ -40,18 +41,27 @@ def handle_request(message, bus, settings: Settings | None = None) -> None:
             )
         if settings is None:
             settings = load_settings()
-        session = request_session(
-            bus,
-            ADMIN_AUTH_CURRENT_RESPONSES,
-            "current-auth-rpc",
+
+        def connect(**options):
+            session = request_session(
+                bus,
+                ADMIN_AUTH_CURRENT_RESPONSES,
+                "current-auth-rpc",
+                **options,
+            )
+            rate_limit_session(
+                session,
+                getattr(settings, "bootstrap_servers", "localhost:9092"),
+                "downloader_current",
+                "cms:account",
+            )
+            return session
+
+        session, previous_cron_num = open_checked_session(
+            connect,
+            lambda session: get_latest_export_cron_num(session, settings),
+            QueueResponseError,
         )
-        rate_limit_session(
-            session,
-            getattr(settings, "bootstrap_servers", "localhost:9092"),
-            "downloader_current",
-            "cms:account",
-        )
-        previous_cron_num = get_latest_export_cron_num(session, settings)
         start_product_export(session, settings)
         downloaded = download_latest_export_content(
             session,

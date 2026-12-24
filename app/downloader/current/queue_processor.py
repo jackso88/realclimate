@@ -17,6 +17,7 @@ from app.downloader.current.models import Settings
 from app.downloader.current.exceptions import (
     AdminFileNotFoundError,
     ExportArchiveError,
+    ExportFailedError,
     ExportNotReadyError,
     QueueResponseError,
 )
@@ -234,6 +235,33 @@ def find_latest_queue_cron_num(queues: list[dict[str, Any]]) -> int:
     return max(numbers, default=0)
 
 
+def ensure_export_not_failed(queues: list[dict[str, Any]], after_cron_num: int) -> None:
+    """Stop waiting when every newer export has failed.
+
+    Another export that is newer and still running may be the awaited one, so
+    a single failed entry next to it is not enough.
+
+    Args:
+        queues: Queue entries returned by :func:`fetch_queue`.
+        after_cron_num: Queue number observed before the export was submitted.
+
+    Raises:
+        ExportFailedError: If there are newer exports and all carry an error.
+    """
+    errors = {
+        queue_id: str(item.get("error") or "0")
+        for item in queues
+        if item.get("code") == EXPORT_QUEUE_CODE
+        and (queue_id := _queue_id(item)) is not None
+        and queue_id > after_cron_num
+    }
+    if errors and all(error != "0" for error in errors.values()):
+        number = max(errors)
+        raise ExportFailedError(
+            f"Export task #{number} failed with error code {errors[number]}"
+        )
+
+
 def get_latest_export_cron_num(
     session: requests.Session,
     settings: Settings,
@@ -345,6 +373,7 @@ def download_latest_export_content(
         requests.RequestException: If a CMS request fails.
         QueueResponseError: If the queue response has an unexpected format.
         ExportNotReadyError: If no newer completed export appears in time.
+        ExportFailedError: If the CMS reports that the export has failed.
         ExportArchiveError: If the ZIP is invalid or does not contain exactly
             one CSV file.
     """
@@ -358,6 +387,7 @@ def download_latest_export_content(
 
         if cron_num > after_cron_num:
             break
+        ensure_export_not_failed(queues, after_cron_num)
         if monotonic() >= deadline:
             raise ExportNotReadyError(
                 f"No completed export newer than cron #{after_cron_num} appeared "

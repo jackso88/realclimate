@@ -50,13 +50,19 @@ Redis. Файл `.env` не нужен.
   `rate_limiter`).
 - `fake_sheet` — Google Sheets: настоящий `gspread`, подменён только HTTP
   транспорт (`google_fake.py`); ошибки API задаются статусом ответа.
+- `cms` — фейковая CMS, настоящий HTTP-сервер (`cms_fake.py`). `cms.fail(route,
+  Fault(...))` задаёт ошибочный ответ, задержку или обрыв соединения,
+  `cms.expire_sessions()` гасит сессии.
+- `cms_services` — настоящие `rate_limiter`, `admin_auth`, `downloader_current`
+  и `uploader` против этой CMS. После теста группы остальных потребителей
+  сдвигаются в конец топиков (`kafka_support.skip_to_end`).
 
 ## План
 
 1. Каркас (готово): контейнер, compose, перенос тестов Kafka TLS и бэкапа.
 2. `db_service`, `analytics`, `restore` (готово).
 3. `downloader_reference` → `core` (готово).
-4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter`.
+4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter` (готово).
 5. `scheduler`, `health_monitor`, `notifications`.
 6. `dashboard` и PDF.
 7. Сквозной сценарий, порог покрытия, smoke compose.
