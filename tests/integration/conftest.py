@@ -14,6 +14,8 @@ from realclimate_contracts import topics
 from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
 from tests.integration.catalogue_support import FakeSheet, Pipeline
+from tests.integration.cms_fake import FakeCms
+from tests.integration.cms_support import CmsServices
 from tests.integration.kafka_support import end_offsets, ensure_topics, rewind
 from tests.integration.support import (
     ServiceProcess,
@@ -187,3 +189,19 @@ def start_reference_downloader(catalogue_topics, start_service, redis_url, fake_
         return service
 
     return factory
+
+
+@pytest.fixture
+def cms():
+    """The fake CMS, reachable over HTTP by the services of a test."""
+    server = FakeCms()
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def cms_services(cms, bus, start_service, redis_url):
+    """Start the services that talk to the fake CMS."""
+    services = CmsServices(cms, bus, start_service, redis_url)
+    yield services
+    services.finish()
