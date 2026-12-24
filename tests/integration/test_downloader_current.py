@@ -3,7 +3,7 @@
 import pytest
 import requests
 
-from app.downloader.current.exceptions import ExportNotReadyError, QueueResponseError
+from app.downloader.current.exceptions import ExportFailedError, QueueResponseError
 from app.downloader.current.models import Settings
 from app.downloader.current.queue_processor import (
     download_latest_export_content,
@@ -12,15 +12,6 @@ from app.downloader.current.queue_processor import (
 from app.messaging.payloads import decode_bytes
 from app.messaging.retry import is_retryable_transport_error
 from tests.integration.cms_fake import ACCESS, API, CSV, EXPORT, Fault
-
-EXPIRED_SESSION_BUG = (
-    "Known bug: admin_auth keeps serving a session the CMS has expired until "
-    "the cache TTL ends"
-)
-RETRY_BUG = (
-    "Known bug: a requests.Response with an error status is falsy, so "
-    "is_retryable_transport_error never sees the status code"
-)
 
 
 @pytest.fixture
@@ -77,7 +68,8 @@ def test_two_downloads_share_one_login(cms, cms_services, downloader):
 def test_a_cms_error_is_reported_and_not_retried(
     cms, cms_services, downloader, route, fault, error_type
 ):
-    cms.fail(route, fault)
+    # Twice, so that the repeat with a fresh session fails too.
+    cms.fail(route, fault, fault)
 
     run = cms_services.download()
 
@@ -97,7 +89,6 @@ def test_a_dropped_connection_is_retried(cms, cms_services, downloader):
     assert "Retrying Kafka record" in downloader.output()
 
 
-@pytest.mark.xfail(strict=True, reason=RETRY_BUG)
 @pytest.mark.parametrize("status", [429, 503])
 def test_a_temporary_http_error_is_retried(cms, cms_services, downloader, status):
     cms.fail("export", Fault(status))
@@ -107,17 +98,27 @@ def test_a_temporary_http_error_is_retried(cms, cms_services, downloader, status
     assert len(cms_services.downloads(run)) == 1
 
 
-@pytest.mark.xfail(strict=True, reason=EXPIRED_SESSION_BUG)
 @pytest.mark.parametrize("expired_status", [403, 200])
 def test_an_expired_session_is_replaced(cms, cms_services, downloader, expired_status):
     cms.expired_status = expired_status
     assert cms_services.downloads(cms_services.download())
     cms.expire_sessions()
-    cms_services.download()  # May fail, but has to drop the dead session.
 
     run = cms_services.download()
 
     assert len(cms_services.downloads(run)) == 1
+    assert len(cms.calls("login")) == 2
+    assert cms_services.failures(run) == []
+
+
+def test_a_temporary_login_failure_is_retried(cms, cms_services, downloader):
+    cms.fail("login", Fault(503))
+
+    run = cms_services.download()
+
+    assert len(cms_services.downloads(run)) == 1
+    assert len(cms.calls("login")) == 2
+    assert "Retrying Kafka record" in downloader.output()
 
 
 def test_a_slow_cms_times_out_as_a_retryable_error(cms):
@@ -129,15 +130,15 @@ def test_a_slow_cms_times_out_as_a_retryable_error(cms):
     assert is_retryable_transport_error(failure.value)
 
 
-def test_a_failed_export_is_waited_for_until_the_deadline(cms):
+def test_a_failed_export_ends_the_wait_at_once(cms):
     cms.add_task(EXPORT, status="done", error=1)
 
-    with pytest.raises(ExportNotReadyError):
+    with pytest.raises(ExportFailedError, match="error code 1"):
         download_latest_export_content(
             session_of(cms),
             settings_of(cms),
             after_cron_num=0,
-            wait_timeout=0.3,
+            wait_timeout=60,
             poll_interval=0.1,
         )
 

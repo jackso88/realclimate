@@ -7,7 +7,11 @@ import pytest
 from realclimate_contracts import topics
 
 from app.admin_auth.producer import request_session
-from app.messaging.exceptions import RemoteServiceError, RequestTimeoutError
+from app.messaging.exceptions import (
+    RemoteServiceError,
+    RequestTimeoutError,
+    RetryableMessageError,
+)
 from tests.integration.cms_fake import API, Fault
 
 
@@ -64,7 +68,11 @@ def test_a_failed_login_is_reported_and_not_cached(cms, auth, route, fault, mess
     ask = auth()
     cms.fail(route, fault)
 
-    with pytest.raises(RemoteServiceError, match=message) as failure:
+    # Only a failure that may clear by itself is marked for a retry.
+    permanent = message == "redirect" and route == "login"
+    error_type = RemoteServiceError if permanent else RetryableMessageError
+
+    with pytest.raises(error_type, match=message) as failure:
         ask()
 
     assert "dummy=access" not in str(failure.value)

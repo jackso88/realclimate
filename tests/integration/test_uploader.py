@@ -119,3 +119,19 @@ def test_an_import_that_never_finishes_times_out(cms):
             wait_timeout=0.3,
             poll_interval=0.1,
         )
+
+
+@pytest.mark.parametrize("expired_status", [403, 200])
+def test_an_expired_session_is_replaced_before_the_upload(
+    cms, cms_services, uploader, expired_status
+):
+    cms.expired_status = expired_status
+    cms_services.upload(CONTENT)
+    cms.expire_sessions()
+
+    run = cms_services.upload(CONTENT)
+
+    assert len(cms_services.completions(run)) == 1
+    assert len(cms.calls("login")) == 2
+    assert len(cms.calls("upload")) == 2
+    assert cms_services.failures(run) == []
