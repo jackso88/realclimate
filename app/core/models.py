@@ -263,7 +263,7 @@ class CoreSettings(BaseModel):
         ge=1,
     )
     processing_claim_ttl_seconds: int = Field(
-        default=7_200,
+        default=300,
         validation_alias="CORE_PROCESSING_CLAIM_TTL_SECONDS",
         ge=1,
     )
