@@ -27,8 +27,8 @@ poetry run python -m black app
 poetry run python -m pytest -q
 ```
 
-GitHub Actions runs `black --check app tests` and `pytest -q` on every push and
-pull request, and runs the integration tests in Docker.
+On every push and pull request GitHub Actions runs the linters (`black --check
+app tests`) in the `checks` job, and all tests in Docker in the `tests` job.
 
 ## Logging
 
@@ -241,9 +241,10 @@ available. Initialize the user token once with `GOOGLE_AUTH_MODE=user` and
 `python -m app.downloader.reference.auth_cli` before relying on that fallback.
 
 
-### Integration tests
+### Tests in Docker
 
-The unit and integration tests run together in one container, next to a
+The unit and integration tests run together in one container, with a joint
+branch coverage of at least 80 %, next to a
 throw-away Kafka (SASL_SSL), PostgreSQL 17 and Redis. No `.env` is needed:
 
 ```bash

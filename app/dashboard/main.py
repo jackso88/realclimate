@@ -18,6 +18,7 @@ from app.dashboard.reports import ReportService
 from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
 from app.messaging.reply_router import ReplyRouter
+from app.messaging.shutdown import GracefulShutdown
 
 logger = logging.getLogger(__name__)
 DB_RESPONSE_GROUP = "dashboard-db-responses"
@@ -61,7 +62,10 @@ def main() -> None:
     listener.start()
     try:
         logger.info("Dashboard listening on %s:%s", settings.host, settings.port)
-        uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
+        # uvicorn raises SIGTERM again after it has shut down. Without a handler
+        # of ours that would end the process before the cleanup below.
+        with GracefulShutdown():
+            uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
     finally:
         listener.stop()
         router.stop()

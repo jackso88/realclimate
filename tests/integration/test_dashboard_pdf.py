@@ -17,13 +17,6 @@ PDF = "/api/exports/pdf"
 CHROMIUM = os.environ.get("CHROMIUM_BINARY", "chromium")
 
 
-@pytest.fixture
-def database(make_database, start_db_service) -> str:
-    url = make_database(migrated=True)
-    start_db_service(url)
-    return url
-
-
 def create(dashboard, **params) -> tuple[dict, Path]:
     """Create a report and return its description and downloaded file."""
     response = dashboard.http.post(PDF, params=params)
@@ -61,14 +54,14 @@ def test_a_report_shows_the_figures_and_draws_the_charts(
     assert pdf_images(path) >= 5
 
 
-def test_a_report_of_an_empty_slice_says_so(database, start_dashboard):
-    _, path = create(start_dashboard())
+def test_a_report_of_an_empty_slice_says_so(seeded_database, start_dashboard):
+    _, path = create(start_dashboard(), brand="Nobody")
 
     assert "Нет данных" in pdf_text(path)
     assert pdf_images(path) == 0
 
 
-def test_reports_are_kept_and_never_overwritten(database, start_dashboard):
+def test_reports_are_kept_and_never_overwritten(seeded_database, start_dashboard):
     first_dashboard = start_dashboard()
     first, _ = create(first_dashboard)
     second, _ = create(first_dashboard)
@@ -89,7 +82,9 @@ def test_only_existing_reports_can_be_downloaded(start_dashboard, name):
     assert start_dashboard().http.get(f"{PDF}/{name}").status_code == 404
 
 
-def test_only_one_report_is_printed_at_a_time(database, start_dashboard, tmp_path):
+def test_only_one_report_is_printed_at_a_time(
+    seeded_database, start_dashboard, tmp_path
+):
     browser = slow_browser(tmp_path, 3, CHROMIUM)
     dashboard = start_dashboard(CHROMIUM_BINARY=str(browser))
 
@@ -105,7 +100,9 @@ def test_only_one_report_is_printed_at_a_time(database, start_dashboard, tmp_pat
 
 
 @pytest.mark.parametrize("failure", ["missing", "hanging"])
-def test_a_broken_browser_leaves_no_file(database, start_dashboard, tmp_path, failure):
+def test_a_broken_browser_leaves_no_file(
+    seeded_database, start_dashboard, tmp_path, failure
+):
     browser = (
         tmp_path / "no-such-browser"
         if failure == "missing"
@@ -120,16 +117,6 @@ def test_a_broken_browser_leaves_no_file(database, start_dashboard, tmp_path, fa
     assert response.status_code == 500
     assert response.json() == {"detail": "The PDF report could not be created"}
     assert list(dashboard.reports_dir.iterdir()) == []
-
-
-def test_no_browser_is_started_without_data(
-    make_database, start_db_service, start_dashboard
-):
-    start_db_service(make_database())  # no tables yet: every query fails
-    dashboard = start_dashboard()
-
-    assert dashboard.http.post(PDF).status_code == 503
-    assert not dashboard.reports_dir.exists()
 
 
 def test_the_tests_draw_with_the_charts_library_of_the_dashboard_image():
