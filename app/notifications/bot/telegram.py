@@ -7,10 +7,15 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from app.messaging.exceptions import RetryableMessageError
 from app.messaging.kafka import sanitize_error
+from app.messaging.retry import is_retryable_transport_error
 from app.notifications.bot.config import load_settings
 from app.notifications.bot.models import NotificationSettings
-from app.notifications.bot.exceptions import TelegramDeliveryError
+from app.notifications.bot.exceptions import (
+    TelegramDeliveryError,
+    TelegramTemporaryError,
+)
 from app.messaging.rate_limit import acquire_rate_limit
 
 
@@ -104,7 +109,8 @@ def _send_part(
         bootstrap_servers: Kafka bootstrap servers used by the rate limiter.
 
     Raises:
-        TelegramDeliveryError: If the request fails or Telegram rejects it.
+        TelegramTemporaryError: If the request failed for a temporary reason.
+        TelegramDeliveryError: If Telegram permanently rejects the message.
     """
     retry_strategy = Retry(
         total=3,
@@ -134,7 +140,12 @@ def _send_part(
             if description:
                 reason = f"{reason} ({description})"
             # "from None" drops the original exception, whose text holds the token.
-            raise TelegramDeliveryError(f"Telegram request failed: {reason}") from None
+            failure = (
+                TelegramTemporaryError
+                if is_retryable_transport_error(error)
+                else TelegramDeliveryError
+            )
+            raise failure(f"Telegram request failed: {reason}") from None
         if not accepted:
             raise TelegramDeliveryError("Telegram rejected the notification")
 
@@ -144,6 +155,7 @@ def send_telegram_message(
     timeout: float | None = None,
     *,
     settings: NotificationSettings | None = None,
+    delivered_parts: int = 0,
 ) -> None:
     """Send a message to the chat configured for the administrator.
 
@@ -157,11 +169,15 @@ def send_telegram_message(
             seconds.
         settings: Optional settings loaded once by the notification worker.
             Direct callers fall back to the service configuration loader.
+        delivered_parts: How many leading parts an earlier attempt has already
+            delivered; they are not sent again.
 
     Raises:
         TelegramDeliveryError: If a request fails or Telegram rejects a message.
             The error text never contains the bot token. When a later part
             fails, the earlier parts have already been delivered.
+        RetryableMessageError: If the failure is temporary. Its
+            ``delivered_parts`` attribute says how many parts are delivered.
         KeyError: If the bot token or chat ID is not configured.
     """
     if settings is None:
@@ -175,16 +191,22 @@ def send_telegram_message(
     request_timeout = settings.api_timeout_seconds if timeout is None else timeout
     parts = split_message(text, settings.message_part_limit)
     for number, part in enumerate(parts, start=1):
+        if number <= delivered_parts:
+            continue
         if len(parts) > 1:
             part = f"[{number}/{len(parts)}]\n{part}"
         if len(part) > settings.telegram_message_limit:
             raise TelegramDeliveryError("Telegram message exceeds its configured limit")
-        _send_part(
-            token,
-            chat_id,
-            part,
-            request_timeout,
-            settings.bootstrap_servers,
-        )
+        try:
+            _send_part(
+                token,
+                chat_id,
+                part,
+                request_timeout,
+                settings.bootstrap_servers,
+            )
+        except RetryableMessageError as error:
+            error.delivered_parts = number - 1
+            raise
         if number < len(parts):
             time.sleep(settings.pause_between_parts_seconds)
