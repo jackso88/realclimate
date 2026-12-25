@@ -197,3 +197,20 @@ class ServiceProcess:
                 pass
             self.process.kill()
             self.process.wait()
+
+
+def wait_until(condition, timeout: float = 30, message: str = "Condition not met"):
+    """Poll a condition until it is true.
+
+    Args:
+        condition: Callable without arguments.
+        timeout: Longest wait in seconds.
+        message: Text of the failure.
+
+    Raises:
+        AssertionError: If the time runs out first.
+    """
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, message
+        time.sleep(0.1)

@@ -56,6 +56,16 @@ Redis. Файл `.env` не нужен.
 - `cms_services` — настоящие `rate_limiter`, `admin_auth`, `downloader_current`
   и `uploader` против этой CMS. После теста группы остальных потребителей
   сдвигаются в конец топиков (`kafka_support.skip_to_end`).
+- `telegram` — фейковый Bot API по HTTPS. Сервис запускается командой
+  `telegram.command("app.<...>")`: клиент, проверка TLS и повторы настоящие,
+  подменён только адрес `api.telegram.org`. `telegram.fail(503, ...)` задаёт
+  статусы следующих ответов.
+- `smtp` — фейковый SMTP со STARTTLS и авторизацией. `smtp.fail(...)` задаёт
+  сбои следующих соединений, `smtp.released.clear()` подвешивает приём письма.
+- `start_telegram_limiter` — настоящий `rate_limiter` для отправителей в
+  Telegram.
+- `scheduler_clock` — настоящий `scheduler` с часами, начинающимися с
+  `FAKE_SCHEDULER_NOW`.
 
 ## План
 
@@ -63,6 +73,6 @@ Redis. Файл `.env` не нужен.
 2. `db_service`, `analytics`, `restore` (готово).
 3. `downloader_reference` → `core` (готово).
 4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter` (готово).
-5. `scheduler`, `health_monitor`, `notifications`.
+5. `scheduler`, `health_monitor`, `notifications` (готово).
 6. `dashboard` и PDF.
 7. Сквозной сценарий, порог покрытия, smoke compose.
