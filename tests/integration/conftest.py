@@ -7,8 +7,8 @@ service fails the tests instead of skipping them, so CI cannot pass silently.
 import os
 import subprocess
 import uuid
+from contextlib import contextmanager
 
-import httpx
 import pytest
 from realclimate_contracts import topics
 
@@ -20,9 +20,8 @@ from tests.integration.cms_fake import FakeCms
 from tests.integration.cms_support import CmsServices
 from tests.integration.dashboard_support import (
     Dashboard,
-    free_port,
+    running_dashboards,
     seed_history,
-    wait_for_http,
 )
 from tests.integration.kafka_support import end_offsets, ensure_topics, rewind
 from tests.integration.smtp_fake import FakeSmtp
@@ -37,9 +36,9 @@ from tests.integration.telegram_fake import FakeTelegram
 from tests.integration.tls_support import make_certificate
 
 
-@pytest.fixture
-def make_database():
-    """Create throw-away databases on the test server and drop them afterwards."""
+@contextmanager
+def throwaway_databases():
+    """Yield a factory of databases that are dropped on exit."""
     admin_url = os.environ["TEST_DATABASE_URL"]
     created: list[str] = []
 
@@ -52,13 +51,50 @@ def make_database():
             migrate(url)
         return url
 
-    yield factory
+    try:
+        yield factory
+    finally:
+        for name in created:
+            subprocess.run(
+                ["dropdb", "--if-exists", "--force", name],
+                env=pg_env(admin_url),
+            )
 
-    for name in created:
-        subprocess.run(
-            ["dropdb", "--if-exists", "--force", name],
-            env=pg_env(admin_url),
-        )
+
+@contextmanager
+def running_services(log_dir):
+    """Yield a factory of service subprocesses that are stopped on exit."""
+    started: list[ServiceProcess] = []
+
+    def factory(
+        module: str,
+        env: dict[str, str] | None = None,
+        command: list[str] | None = None,
+    ) -> ServiceProcess:
+        log_path = log_dir / f"{module}-{len(started)}.log"
+        service = ServiceProcess(module, log_path, env, command)
+        started.append(service)
+        return service
+
+    try:
+        yield factory
+    finally:
+        for service in started:
+            service.stop()
+
+
+def launch_db_service(start_service, database_url: str) -> ServiceProcess:
+    """Start the database worker and wait until it listens."""
+    service = start_service("app.db_service.consumer", {"DATABASE_URL": database_url})
+    service.wait_for("Kafka consumer subscribed")
+    return service
+
+
+@pytest.fixture
+def make_database():
+    """Create throw-away databases on the test server and drop them afterwards."""
+    with throwaway_databases() as factory:
+        yield factory
 
 
 @pytest.fixture
@@ -73,22 +109,8 @@ def redis_url():
 @pytest.fixture
 def start_service(tmp_path):
     """Start services as subprocesses and stop whatever a test leaves running."""
-    started: list[ServiceProcess] = []
-
-    def factory(
-        module: str,
-        env: dict[str, str] | None = None,
-        command: list[str] | None = None,
-    ) -> ServiceProcess:
-        log_path = tmp_path / f"{module}-{len(started)}.log"
-        service = ServiceProcess(module, log_path, env, command)
-        started.append(service)
-        return service
-
-    yield factory
-
-    for service in started:
-        service.stop()
+    with running_services(tmp_path) as factory:
+        yield factory
 
 
 @pytest.fixture(scope="session")
@@ -108,11 +130,7 @@ def start_db_service(pipeline_topics, start_service):
     """Start the real database worker against a database and wait for it."""
 
     def factory(database_url: str) -> ServiceProcess:
-        service = start_service(
-            "app.db_service.consumer", {"DATABASE_URL": database_url}
-        )
-        service.wait_for("Kafka consumer subscribed")
-        return service
+        return launch_db_service(start_service, database_url)
 
     return factory
 
@@ -261,44 +279,41 @@ def start_telegram_limiter(catalogue_topics, start_service, redis_url):
 @pytest.fixture
 def start_dashboard(pipeline_topics, start_service, excluded_csv, tmp_path):
     """Start the real dashboard on a free port and wait until it serves HTTP."""
-    clients: list[httpx.Client] = []
-
-    def factory(**env: str) -> Dashboard:
-        port = free_port()
-        reports_dir = tmp_path / "reports"
-        service = start_service(
-            "app.dashboard.main",
-            {
-                "DASHBOARD_HOST": "127.0.0.1",
-                "DASHBOARD_PORT": str(port),
-                "EXCLUDED_CSV_PATH": str(excluded_csv),
-                "REPORTS_DIR": str(reports_dir),
-                **env,
-            },
-        )
-        client = httpx.Client(
-            base_url=f"http://127.0.0.1:{port}", timeout=90, trust_env=False
-        )
-        clients.append(client)
-        wait_for_http(service, client)
-        return Dashboard(service, client, reports_dir)
-
-    yield factory
-
-    for client in clients:
-        client.close()
+    reports_dir = tmp_path / "reports"
+    with running_dashboards(start_service, reports_dir, excluded_csv) as factory:
+        yield factory
 
 
-@pytest.fixture
-def seeded_database(make_database, start_db_service, bus) -> str:
-    """A database service over a database with a short sales history."""
-    url = make_database(migrated=True)
-    start_db_service(url)
-    # Like the dashboard, ask through a router: no consumer group per request.
-    router = ReplyRouter(bus, topics.DB_RESPONSES)
-    router.start()
-    try:
-        seed_history(DbClient(router, response_group="unused"))
-    finally:
-        router.stop()
-    return url
+@pytest.fixture(scope="module")
+def seeded_database(pipeline_topics, tmp_path_factory):
+    """One database service with a short sales history for a whole module.
+
+    Only for tests that read: a module that uses it must not start another
+    database service, because both would share one consumer group.
+    """
+    with (
+        throwaway_databases() as make,
+        running_services(tmp_path_factory.mktemp("seeded")) as start,
+    ):
+        url = make(migrated=True)
+        launch_db_service(start, url)
+        # Like the dashboard, ask through a router: no consumer group per request.
+        bus = KafkaBus(os.environ["KAFKA_BOOTSTRAP_SERVERS"])
+        router = ReplyRouter(bus, topics.DB_RESPONSES)
+        router.start()
+        try:
+            seed_history(DbClient(router, response_group="unused"))
+        finally:
+            router.stop()
+        yield url
+
+
+@pytest.fixture(scope="module")
+def shared_dashboard(seeded_database, tmp_path_factory) -> Dashboard:
+    """One dashboard over the seeded database for a whole module."""
+    folder = tmp_path_factory.mktemp("dashboard")
+    with (
+        running_services(folder) as start,
+        running_dashboards(start, folder / "reports", folder / "none.csv") as factory,
+    ):
+        yield factory()

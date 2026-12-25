@@ -1,6 +1,5 @@
 """Heartbeats and consumer lag as the dashboard reads them from Kafka."""
 
-import signal
 import time
 
 from realclimate_contracts import Envelope
@@ -93,9 +92,6 @@ def test_the_lag_of_a_stopped_consumer_is_reported_and_drains(
 def test_sigterm_stops_the_server_cleanly(start_dashboard):
     dashboard = start_dashboard()
 
-    code = dashboard.service.terminate()
-
-    # uvicorn shuts down and then raises SIGTERM again. As PID 1 of a container
-    # the kernel ignores that second signal; a test process is ended by it.
-    assert code in (0, -signal.SIGTERM), dashboard.service.output()
-    assert "Application shutdown complete" in dashboard.service.output()
+    # The server's own SIGTERM did not end the process: the cleanup could run.
+    assert dashboard.service.terminate() == 0, dashboard.service.output()
+    assert "Stopped after SIGTERM" in dashboard.service.output()

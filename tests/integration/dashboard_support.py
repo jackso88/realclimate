@@ -2,6 +2,7 @@
 
 import socket
 import subprocess
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,37 @@ def wait_for_http(service: ServiceProcess, http: httpx.Client) -> None:
             return False
 
     wait_until(answers, message="The dashboard did not start serving")
+
+
+@contextmanager
+def running_dashboards(start_service, reports_dir: Path, excluded_csv: Path):
+    """Yield a factory of running dashboards and close their HTTP clients."""
+    clients: list[httpx.Client] = []
+
+    def factory(**env: str) -> Dashboard:
+        port = free_port()
+        service = start_service(
+            "app.dashboard.main",
+            {
+                "DASHBOARD_HOST": "127.0.0.1",
+                "DASHBOARD_PORT": str(port),
+                "EXCLUDED_CSV_PATH": str(excluded_csv),
+                "REPORTS_DIR": str(reports_dir),
+                **env,
+            },
+        )
+        client = httpx.Client(
+            base_url=f"http://127.0.0.1:{port}", timeout=90, trust_env=False
+        )
+        clients.append(client)
+        wait_for_http(service, client)
+        return Dashboard(service, client, reports_dir)
+
+    try:
+        yield factory
+    finally:
+        for client in clients:
+            client.close()
 
 
 def slow_browser(folder: Path, seconds: float, chromium: str) -> Path:
