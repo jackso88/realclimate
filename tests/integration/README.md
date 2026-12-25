@@ -8,9 +8,9 @@ docker compose -f deploy/docker/compose.test.yaml down --volumes
 ```
 
 Контейнер `tests` (`deploy/docker/Dockerfile.test`) прогоняет unit-тесты, затем
-интеграционные и печатает общее покрытие по веткам. Рядом поднимаются Kafka
-(SASL_SSL, те же скрипты сертификатов и брокера, что в проде), Postgres 17 и
-Redis. Файл `.env` не нужен.
+интеграционные, печатает общее покрытие по веткам и падает, если оно ниже 80 %.
+Рядом поднимаются Kafka (SASL_SSL, те же скрипты сертификатов и брокера, что
+в проде), Postgres 17 и Redis. Файл `.env` не нужен.
 
 ## Правила
 
@@ -21,7 +21,8 @@ Redis. Файл `.env` не нужен.
   Сборка образа бэкапа и проверка cron — отдельный шаг CI.
 - Покрытие по веткам, включая подпроцессы сервисов (завершение по SIGTERM),
   объединяется с unit-тестами.
-- В CI один job для интеграционных тестов; проверка `alembic check` остаётся.
+- В CI все тесты и порог покрытия — в job `tests`, в job `checks` только
+  линтеры; проверка `alembic check` остаётся.
 - Внешние сервисы (CMS, Google, Telegram, SMTP) — только фейки. Репозиторий
   публичный: никаких реальных секретов.
 - Боевой код не меняется без согласования. Найденные баги сначала показываются
@@ -64,8 +65,10 @@ Redis. Файл `.env` не нужен.
   сбои следующих соединений, `smtp.released.clear()` подвешивает приём письма.
 - `start_telegram_limiter` — настоящий `rate_limiter` для отправителей в
   Telegram.
-- `seeded_database` — `db_service` с короткой историей продаж
-  (`dashboard_support.seed_history`).
+- `seeded_database`, `shared_dashboard` — один `db_service` с короткой историей
+  продаж (`dashboard_support.seed_history`) и один `dashboard` на весь модуль.
+  Только для читающих тестов: в таком модуле нельзя поднимать второй
+  `db_service`, у них общая consumer group.
 - `start_dashboard` — настоящий `dashboard` на свободном порту; отчёты печатает
   Chromium из тестового образа. Chart.js в образе ставится той же стадией, что и
   в `Dockerfile.dashboard`.
