@@ -13,3 +13,8 @@ env -u KAFKA_BOOTSTRAP_SERVERS -u KAFKA_SASL_USERNAME -u KAFKA_SASL_PASSWORD \
 python -m pytest tests/integration -v -p no:cacheprovider \
     --cov=app --cov-append --cov-report=term-missing:skip-covered \
     --cov-fail-under=80 "$@"
+
+python -m coverage report --show-missing --skip-covered | awk '
+    { block = block $0 "%0A" }
+    NR % 12 == 0 { print "::notice title=coverage " ++n "::" block; block = "" }
+    END { if (block != "") print "::notice title=coverage " ++n "::" block }'
