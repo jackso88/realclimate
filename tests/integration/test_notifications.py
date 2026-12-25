@@ -132,16 +132,41 @@ def test_telegram_server_error_is_retried(bot, notify, telegram):
     assert len(telegram.attempts) == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The bot commits a notification that Telegram did not accept",
-)
-def test_a_notification_survives_a_telegram_outage(bot, notify, telegram):
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_notification_survives_a_telegram_outage(bot, notify, telegram, status):
     # More errors than the transport retries of one delivery attempt.
-    telegram.fail(503, 503, 503, 503)
+    telegram.fail(*[status] * 5)
     notify("detailed_changes", {"changes": ["A-1"]})
 
     _consumed(BOT_GROUP)
 
-    assert len(telegram.messages) == 1, bot.output()
+    assert telegram.messages == ["Изменения каталога:\nA-1"]
+    assert "Retrying Kafka record" in bot.output()
+
+
+def test_a_retried_report_does_not_repeat_delivered_parts(bot, notify, telegram):
+    changes = [letter * 3000 for letter in "abc"]
+    # The first part is accepted, the second one fails once.
+    telegram.fail(200, 429)
+    notify("detailed_changes", {"changes": changes})
+
+    _consumed(BOT_GROUP)
+
+    assert [text.split("\n", 1)[0] for text in telegram.messages] == [
+        "[1/3]",
+        "[2/3]",
+        "[3/3]",
+    ]
+    assert len(telegram.attempts) == 4
+
+
+def test_a_rejected_notification_does_not_block_the_next(bot, notify, telegram):
+    telegram.fail(400)
+    notify("detailed_changes", {"changes": ["rejected"]})
+    notify("detailed_changes", {"changes": ["accepted"]})
+
+    _consumed(BOT_GROUP)
+
+    assert telegram.messages == ["Изменения каталога:\naccepted"]
+    assert len(telegram.attempts) == 2
+    assert "Retrying Kafka record" not in bot.output()
