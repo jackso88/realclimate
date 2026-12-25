@@ -8,14 +8,22 @@ import os
 import subprocess
 import uuid
 
+import httpx
 import pytest
 from realclimate_contracts import topics
 
 from app.messaging.db_client import DbClient
 from app.messaging.kafka import KafkaBus
+from app.messaging.reply_router import ReplyRouter
 from tests.integration.catalogue_support import FakeSheet, Pipeline
 from tests.integration.cms_fake import FakeCms
 from tests.integration.cms_support import CmsServices
+from tests.integration.dashboard_support import (
+    Dashboard,
+    free_port,
+    seed_history,
+    wait_for_http,
+)
 from tests.integration.kafka_support import end_offsets, ensure_topics, rewind
 from tests.integration.smtp_fake import FakeSmtp
 from tests.integration.support import (
@@ -248,3 +256,49 @@ def start_telegram_limiter(catalogue_topics, start_service, redis_url):
         return service
 
     return factory
+
+
+@pytest.fixture
+def start_dashboard(pipeline_topics, start_service, excluded_csv, tmp_path):
+    """Start the real dashboard on a free port and wait until it serves HTTP."""
+    clients: list[httpx.Client] = []
+
+    def factory(**env: str) -> Dashboard:
+        port = free_port()
+        reports_dir = tmp_path / "reports"
+        service = start_service(
+            "app.dashboard.main",
+            {
+                "DASHBOARD_HOST": "127.0.0.1",
+                "DASHBOARD_PORT": str(port),
+                "EXCLUDED_CSV_PATH": str(excluded_csv),
+                "REPORTS_DIR": str(reports_dir),
+                **env,
+            },
+        )
+        client = httpx.Client(
+            base_url=f"http://127.0.0.1:{port}", timeout=90, trust_env=False
+        )
+        clients.append(client)
+        wait_for_http(service, client)
+        return Dashboard(service, client, reports_dir)
+
+    yield factory
+
+    for client in clients:
+        client.close()
+
+
+@pytest.fixture
+def seeded_database(make_database, start_db_service, bus) -> str:
+    """A database service over a database with a short sales history."""
+    url = make_database(migrated=True)
+    start_db_service(url)
+    # Like the dashboard, ask through a router: no consumer group per request.
+    router = ReplyRouter(bus, topics.DB_RESPONSES)
+    router.start()
+    try:
+        seed_history(DbClient(router, response_group="unused"))
+    finally:
+        router.stop()
+    return url

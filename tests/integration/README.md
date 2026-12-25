@@ -64,6 +64,11 @@ Redis. Файл `.env` не нужен.
   сбои следующих соединений, `smtp.released.clear()` подвешивает приём письма.
 - `start_telegram_limiter` — настоящий `rate_limiter` для отправителей в
   Telegram.
+- `seeded_database` — `db_service` с короткой историей продаж
+  (`dashboard_support.seed_history`).
+- `start_dashboard` — настоящий `dashboard` на свободном порту; отчёты печатает
+  Chromium из тестового образа. Chart.js в образе ставится той же стадией, что и
+  в `Dockerfile.dashboard`.
 - `scheduler_clock` — настоящий `scheduler` с часами, начинающимися с
   `FAKE_SCHEDULER_NOW`.
 
@@ -74,5 +79,5 @@ Redis. Файл `.env` не нужен.
 3. `downloader_reference` → `core` (готово).
 4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter` (готово).
 5. `scheduler`, `health_monitor`, `notifications` (готово).
-6. `dashboard` и PDF.
+6. `dashboard` и PDF (готово).
 7. Сквозной сценарий, порог покрытия, smoke compose.
