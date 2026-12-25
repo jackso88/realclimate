@@ -17,6 +17,7 @@ from tests.integration.catalogue_support import FakeSheet, Pipeline
 from tests.integration.cms_fake import FakeCms
 from tests.integration.cms_support import CmsServices
 from tests.integration.kafka_support import end_offsets, ensure_topics, rewind
+from tests.integration.smtp_fake import FakeSmtp
 from tests.integration.support import (
     ServiceProcess,
     migrate,
@@ -24,6 +25,8 @@ from tests.integration.support import (
     redis_command,
     with_database,
 )
+from tests.integration.telegram_fake import FakeTelegram
+from tests.integration.tls_support import make_certificate
 
 
 @pytest.fixture
@@ -205,3 +208,43 @@ def cms_services(cms, bus, start_service, redis_url):
     services = CmsServices(cms, bus, start_service, redis_url)
     yield services
     services.finish()
+
+
+@pytest.fixture(scope="session")
+def fake_certificate(tmp_path_factory):
+    """Certificate and key shared by the fake Telegram and SMTP servers."""
+    return make_certificate(tmp_path_factory.mktemp("certificate"))
+
+
+@pytest.fixture
+def telegram(fake_certificate):
+    """The fake Telegram Bot API."""
+    server = FakeTelegram(*fake_certificate)
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def smtp(fake_certificate):
+    """The fake SMTP server."""
+    server = FakeSmtp(*fake_certificate)
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def start_telegram_limiter(catalogue_topics, start_service, redis_url):
+    """Start the real rate limiter that every Telegram sender asks first."""
+
+    def factory() -> ServiceProcess:
+        service = start_service(
+            "app.rate_limiter.consumer",
+            {
+                "RATE_LIMITER_REDIS_URL": redis_url,
+                "RATE_LIMIT_TELEGRAM_CHAT_MIN_INTERVAL_MS": "1",
+            },
+        )
+        service.wait_for("Kafka consumer subscribed")
+        return service
+
+    return factory

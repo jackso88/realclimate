@@ -3,6 +3,7 @@
 import logging
 from functools import partial
 
+from app.messaging.exceptions import RetryableMessageError
 from app.messaging.kafka import run_consumer
 from realclimate_contracts import Envelope
 from realclimate_contracts.topics import CORE_NOTIFICATIONS
@@ -11,6 +12,10 @@ from app.notifications.bot.models import NotificationSettings
 from app.notifications.bot.telegram import send_telegram_message
 
 logger = logging.getLogger(__name__)
+
+# Parts already delivered of the reports that wait for a retry, by message ID.
+# A restart forgets them, so the report is then sent again from the start.
+_delivered_parts: dict[str, int] = {}
 
 
 def handle_notification(
@@ -25,6 +30,10 @@ def handle_notification(
         _bus: Kafka bus supplied by the consumer callback; unused by this
             Telegram-only handler.
         settings: Optional notification settings injected once at worker startup.
+
+    Raises:
+        RetryableMessageError: If delivery failed for a temporary reason; the
+            consumer retries the record.
     """
     if message.command == "failure":
         payload = message.payload
@@ -46,10 +55,19 @@ def handle_notification(
     else:
         logger.warning("Unknown notification command: %s", message.command)
         return
-    if settings is None:
-        send_telegram_message(text)
-    else:
-        send_telegram_message(text, settings=settings)
+    options = {}
+    if settings is not None:
+        options["settings"] = settings
+    delivered = _delivered_parts.pop(message.message_id, 0)
+    if delivered:
+        options["delivered_parts"] = delivered
+    try:
+        send_telegram_message(text, **options)
+    except RetryableMessageError as error:
+        _delivered_parts[message.message_id] = getattr(
+            error, "delivered_parts", delivered
+        )
+        raise
 
 
 def main() -> None:

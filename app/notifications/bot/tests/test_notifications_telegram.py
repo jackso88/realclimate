@@ -134,7 +134,7 @@ def test_the_token_does_not_reach_the_logged_traceback(post, token_url, token):
 
 
 def test_telegrams_own_explanation_is_included_in_the_error(post):
-    failed = Mock()
+    failed = Mock(status_code=400)
     failed.json.return_value = {"description": "Bad Request: message is too long"}
     post.response.raise_for_status.side_effect = requests.HTTPError(
         "400 Client Error", response=failed
@@ -145,7 +145,7 @@ def test_telegrams_own_explanation_is_included_in_the_error(post):
 
 
 def test_an_unreadable_error_body_does_not_hide_the_original_problem(post):
-    failed = Mock()
+    failed = Mock(status_code=502)
     failed.json.side_effect = ValueError("not json")
     post.response.raise_for_status.side_effect = requests.HTTPError(
         "502 Bad Gateway", response=failed
