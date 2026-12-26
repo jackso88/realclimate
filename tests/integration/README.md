@@ -8,9 +8,32 @@ docker compose -f deploy/docker/compose.test.yaml down --volumes
 ```
 
 Контейнер `tests` (`deploy/docker/Dockerfile.test`) прогоняет unit-тесты, затем
-интеграционные, печатает общее покрытие по веткам и падает, если оно ниже 80 %.
+интеграционные, печатает общее покрытие по веткам и падает, если оно ниже 98 %.
 Рядом поднимаются Kafka (SASL_SSL, те же скрипты сертификатов и брокера, что
 в проде), Postgres 17 и Redis. Файл `.env` не нужен.
+
+## Сквозной сценарий
+
+`test_end_to_end.py` проходит весь путь на настоящих сервисах: scheduler →
+downloader_reference и downloader_current → core → uploader → CMS, Telegram,
+email, analytics и dashboard. Фейковые только внешние системы и часы
+планировщика. Второй запуск берёт из CMS то, что залил первый, поэтому
+продажи на дашборде считаются по настоящей истории.
+
+## Smoke-проверка основного compose
+
+```bash
+sh deploy/docker/smoke.sh
+```
+
+Собирает и поднимает `compose.yaml` с фиктивными настройками (`smoke.env`) и
+проверяет, что отвечают health dashboard и Kafka UI, все отслеживаемые
+сервисы шлют heartbeat, а контейнеры работают без перезапусков. Проект
+compose отдельный (`realclimate-smoke`), его тома после проверки удаляются,
+`.env` не читается. Имена контейнеров и порты заданы в `compose.yaml`, поэтому
+рядом с работающей установкой проверка не запустится. Публичные адреса Google
+и Telegram закрыты в `compose.smoke.yaml`. Нужны Docker Compose, `curl` и
+`python3`.
 
 ## Правила
 
@@ -21,8 +44,8 @@ docker compose -f deploy/docker/compose.test.yaml down --volumes
   Сборка образа бэкапа и проверка cron — отдельный шаг CI.
 - Покрытие по веткам, включая подпроцессы сервисов (завершение по SIGTERM),
   объединяется с unit-тестами.
-- В CI все тесты и порог покрытия — в job `tests`, в job `checks` только
-  линтеры; проверка `alembic check` остаётся.
+- В CI все тесты, порог покрытия и smoke-проверка — в job `tests`, в job
+  `checks` только линтеры; проверка `alembic check` остаётся.
 - Внешние сервисы (CMS, Google, Telegram, SMTP) — только фейки. Репозиторий
   публичный: никаких реальных секретов.
 - Боевой код не меняется без согласования. Найденные баги сначала показываются
@@ -83,4 +106,4 @@ docker compose -f deploy/docker/compose.test.yaml down --volumes
 4. `admin_auth`, `downloader_current`, `uploader`, `rate_limiter` (готово).
 5. `scheduler`, `health_monitor`, `notifications` (готово).
 6. `dashboard` и PDF (готово).
-7. Сквозной сценарий, порог покрытия, smoke compose.
+7. Сквозной сценарий, порог покрытия, smoke compose (готово).
