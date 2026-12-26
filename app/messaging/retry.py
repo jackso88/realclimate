@@ -1,6 +1,7 @@
 """Classification helpers for transient failures in message handlers."""
 
 import requests
+from google.auth.exceptions import TransportError
 
 from app.messaging.exceptions import RequestTimeoutError, RetryableMessageError
 
@@ -25,6 +26,8 @@ def is_retryable_transport_error(error: Exception) -> bool:
             RequestTimeoutError,
             requests.Timeout,
             requests.ConnectionError,
+            # google-auth wraps network failures while fetching a token.
+            TransportError,
         ),
     ):
         return True
