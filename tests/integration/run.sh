@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the unit and then the integration tests and report their joint branch
-# coverage, which must not drop below 80 %. Extra arguments go to the
+# coverage, which must not drop below 98 %. Extra arguments go to the
 # integration run of pytest.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -12,4 +12,4 @@ env -u KAFKA_BOOTSTRAP_SERVERS -u KAFKA_SASL_USERNAME -u KAFKA_SASL_PASSWORD \
 
 python -m pytest tests/integration -v -p no:cacheprovider \
     --cov=app --cov-append --cov-report=term-missing:skip-covered \
-    --cov-fail-under=80 "$@"
+    --cov-fail-under=98 "$@"

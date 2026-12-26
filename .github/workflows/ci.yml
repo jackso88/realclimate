@@ -106,3 +106,5 @@ jobs:
         run: |
           docker rm -f backup-smoke || true
           docker compose down --volumes --remove-orphans
+      - name: Smoke check of the main compose
+        run: sh deploy/docker/smoke.sh

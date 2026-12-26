@@ -244,13 +244,25 @@ available. Initialize the user token once with `GOOGLE_AUTH_MODE=user` and
 ### Tests in Docker
 
 The unit and integration tests run together in one container, with a joint
-branch coverage of at least 80 %, next to a
+branch coverage of at least 98 %, next to a
 throw-away Kafka (SASL_SSL), PostgreSQL 17 and Redis. No `.env` is needed:
 
 ```bash
 docker compose -f deploy/docker/compose.test.yaml run --build --rm tests
 docker compose -f deploy/docker/compose.test.yaml down --volumes
 ```
+
+The suite includes one end-to-end scenario: a scheduled sync goes through both
+downloaders, the core and the uploader into a fake CMS, the notifications and
+the analytics shown by the dashboard.
+
+### Smoke check of the main compose
+
+`sh deploy/docker/smoke.sh` builds and starts `compose.yaml` with dummy
+settings, checks that everything is up and the health endpoints answer, and
+removes its volumes. It does not read `.env`. Container names and ports are
+fixed, so do not expect it to start next to a running installation. CI runs it
+after the tests.
 
 Rules and the plan are in
 [tests/integration/README.md](tests/integration/README.md).

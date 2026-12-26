@@ -1,0 +1,13 @@
+# Added to compose.yaml by smoke.sh. The smoke check must never reach a real
+# service, so the public hosts that the code knows by name lead nowhere.
+services:
+  downloader_reference:
+    extra_hosts:
+      - sheets.googleapis.com:127.0.0.1
+      - oauth2.googleapis.com:127.0.0.1
+  notifications_bot:
+    extra_hosts:
+      - api.telegram.org:127.0.0.1
+  health_monitor:
+    extra_hosts:
+      - api.telegram.org:127.0.0.1
