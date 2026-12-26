@@ -161,7 +161,11 @@ def test_a_scheduled_sync_reaches_the_cms_the_channels_and_the_dashboard(
     [row] = read_csv(imported)
     assert (row[PRICE], row[AMOUNT]) == ("110.00", "2.0")
     assert cms.files == {}
-    assert cms_services.failures(first) == cms_services.failures(second) == []
+    # The notifications topic holds the change reports and no failure.
+    for run_id in (first, second):
+        assert [m.command for m in cms_services.failures(run_id)] == [
+            "detailed_changes"
+        ]
 
     assert [m["X-Correlation-ID"] for m, _ in chain.smtp.emails] == [first, second]
     assert len(chain.telegram.messages) == 2
