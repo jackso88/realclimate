@@ -149,7 +149,8 @@ def test_a_scheduled_sync_reaches_the_cms_the_channels_and_the_dashboard(
 
     [imported] = cms.imported
     [row] = read_csv(imported)
-    assert (row[PRICE], row[AMOUNT]) == ("110.00", "5")
+    # The core writes quantities as decimal numbers.
+    assert (row[PRICE], row[AMOUNT]) == ("110.00", "5.0")
 
     # The CMS now exports what it imported; the supplier has sold three units.
     monkeypatch.setattr(cms_fake, "CSV", imported)
@@ -158,7 +159,7 @@ def test_a_scheduled_sync_reaches_the_cms_the_channels_and_the_dashboard(
 
     [_, imported] = cms.imported
     [row] = read_csv(imported)
-    assert (row[PRICE], row[AMOUNT]) == ("110.00", "2")
+    assert (row[PRICE], row[AMOUNT]) == ("110.00", "2.0")
     assert cms.files == {}
     assert cms_services.failures(first) == cms_services.failures(second) == []
 
