@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from google.auth.exceptions import TransportError
 
 from app.messaging.exceptions import RequestTimeoutError, RetryableMessageError
 from app.messaging.retry import is_retryable_transport_error
@@ -17,6 +18,7 @@ from app.messaging.retry import is_retryable_transport_error
         requests.Timeout("timeout"),
         requests.ConnectionError("offline"),
         requests.RequestException("other transport failure"),
+        TransportError(ConnectionResetError(104, "Connection reset by peer")),
     ],
 )
 def test_transport_errors_are_retryable(error):

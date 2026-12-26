@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Sequence
 
 from google.auth.credentials import Credentials
+from google.auth.exceptions import TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials as UserCredentials
 from google.oauth2.service_account import Credentials as ServiceAccountCredentials
@@ -83,6 +84,8 @@ def get_credentials(
 
     Raises:
         FileNotFoundError: If ``credentials_file`` does not exist.
+        TransportError: If the token cannot be refreshed because of the
+            network.
         Exception: Propagated from the OAuth flow or token refresh when
             authentication cannot be completed.
     """
@@ -107,6 +110,10 @@ def get_credentials(
     if credentials is not None and credentials.expired and credentials.refresh_token:
         try:
             credentials.refresh(Request())
+        except TransportError:
+            # A network failure says nothing about the token: let the caller
+            # retry instead of starting the interactive flow.
+            raise
         except Exception:
             # Refresh failed — fall through to full re-authentication.
             credentials = None
